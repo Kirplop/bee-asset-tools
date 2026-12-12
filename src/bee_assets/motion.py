@@ -1,4 +1,4 @@
-"""Decode v19 viewmodel animations and write absolute CAST animation curves."""
+"""Read local motion tracks and write absolute CAST animation curves."""
 from __future__ import annotations
 
 import itertools
@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
+from . import cast
 from .cast import HEADER, CastNode, field, indices
 from .paths import read_bytes, reference_name
 
@@ -53,18 +54,99 @@ class _Reader:
         return keys
 
 
+def check_size(bones, last):
+    if not 1 <= bones <= 4096 or not 0 <= last <= 65535 or bones * (last + 1) > 2_000_000:
+        raise ValueError("Expected 1 to 4096 bones, frames 0 to 65535 and at most 2000000 bone samples")
+
+
+def cast_tracks(node, *, reference=False):
+    """Use local bone defaults for any axes missing from absolute curves."""
+    channels, defaults = {}, {}
+    for child in node.children:
+        if child.kind == b"skel":
+            for bone in child.children:
+                if bone.kind != b"bone":
+                    continue
+                name = bone.text("n")
+                if name in defaults:
+                    raise ValueError(f"Duplicate CAST bone {name}")
+                pos = bone.array("lp") if "lp" in bone.props else np.zeros((1, 3))
+                rot = bone.array("lr") if "lr" in bone.props else np.array([[0., 0., 0., 1.]])
+                if (pos.shape != (1, 3) or rot.shape != (1, 4) or not np.isfinite(pos).all()
+                        or not np.isfinite(rot).all() or not rot.any()):
+                    raise ValueError(f"Invalid local CAST transform on {name}")
+                defaults[name] = pos[0], rot
+                channels.setdefault(name, {})
+        elif child.kind == b"curv":
+            prop = child.text("kp")
+            if prop not in ("tx", "ty", "tz", "rq"):
+                if reference:
+                    continue
+                raise ValueError(f"Unsupported CAST curve {prop}")
+            name = child.text("nn")
+            if "m" in child.props and child.text("m") != "absolute":
+                raise ValueError("CAST curves must use absolute local transforms")
+            track = channels.setdefault(name, {})
+            if prop in track:
+                raise ValueError(f"Duplicate CAST curve {prop} on {name}")
+            keys = [0] if reference else child.array("kb")
+            values = child.array("kv")
+            if reference:
+                values = values[:1]
+            shape = (len(keys), 4) if prop == "rq" else (len(keys),)
+            if (values.shape != shape or not np.isfinite(values).all()
+                    or (not reference and values.dtype.kind != "f")):
+                raise ValueError(f"Invalid CAST curve {prop} on {name}")
+            track[prop] = keys, values
+        elif not reference and child.kind != b"ntif":
+            raise ValueError(f"Unsupported CAST animation node {child.kind!r}")
+    if (any(not n.strip() or len(n.encode()) > 1024 for n in channels)
+            or len({n.casefold() for n in channels}) != len(channels)):
+        raise ValueError("Invalid or duplicate CAST bone name")
+    tracks = {}
+    for name, track in channels.items():
+        pos, rot = defaults.get(name, ([0, 0, 0], [[0, 0, 0, 1]]))
+        qi, q = track.get("rq", ([0], rot))
+        q = _continuous(Rotation.from_quat(q).as_quat())
+        axes = [track.get("t" + axis, ([0], [v])) for axis, v in zip("xyz", pos)]
+        ti = np.unique(np.concatenate([keys for keys, _ in axes]))
+        t = np.column_stack([np.interp(ti, keys, val) for keys, val in axes])
+        tracks[name] = list(map(int, qi)), q, ti.tolist(), t
+    return tracks
+
+
 class Clip:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, sample_fps=None):
+        path = Path(path)
+        if not path.is_file():
+            raise ValueError(f"Expected a regular file: {path}")
+        with path.open("rb") as stream:
+            magic = stream.read(4)
+        if magic == b"glTF":
+            from .glb_motion import read
+
+            self.format = "glb"
+            self.fps = 30 if sample_fps is None else sample_fps
+            self.last, self.tracks = read(path, self.fps)
+            self.loop, self.notes = False, []
+            return
+        if magic == b"cast":
+            self.format = "CAST"
+            try:
+                self._cast(cast.load(path))
+            except KeyError as exc:
+                raise ValueError(f"Missing CAST animation property {exc}") from exc
+            return
+        self.format = "v19"
         reader = _Reader(read_bytes(path, 32 << 20))
         version, count, bones, flags, kind, self.fps = reader.read("3H2BH")
         if version != 19 or flags not in (0, 1) or kind != 1:
-            raise ValueError("Expected a v19 type 1 animation")
+            raise ValueError("Expected a v19 type 1, CAST or skinned GLB animation")
         if not self.fps or not count or not bones:
             raise ValueError("Animation needs frames, bones and a positive rate")
         self.loop = bool(flags)
         self.last = count if self.loop else count - 1
-        if bones > 4096 or bones * (self.last + 1) > 2_000_000:
-            raise ValueError("Animation exceeds 4096 bones or 2000000 bone samples")
+        check_size(bones, self.last)
         mask = (bones + 7) // 8
         flip, half = [int.from_bytes(reader.read(f"{mask}s")[0], "little") for _ in range(2)]
         names = [reader.string() for _ in range(bones)]
@@ -103,8 +185,21 @@ class Clip:
         if reader.pos != len(reader.data):
             raise ValueError(f"Trailing animation data at byte {reader.pos}")
 
+    def _cast(self, root):
+        animations = [node for node in root.children if node.kind == b"anim"]
+        if len(animations) != 1:
+            raise ValueError("Expected one CAST animation")
+        cast.require_z_up(root)
+        info = cast.animation_info(animations[0])
+        self.fps, self.loop, self.last = info["fps"], info["loop"], info["last_frame"]
+        check_size(len(info["tracks"]), self.last)
+        self.notes = [(name, frame) for name, frame in info["notes"] if name != "end"]
+        if len(self.notes) > 4096:
+            raise ValueError("Expected at most 4096 CAST events plus an end marker")
+        self.tracks = cast_tracks(animations[0])
+
     def describe(self):
-        return {"format": "v19", "fps": self.fps, "loop": self.loop,
+        return {"format": self.format, "fps": self.fps, "loop": self.loop,
                 "last_frame": self.last, "bones": list(self.tracks), "notes": self.notes}
 
 
@@ -113,7 +208,9 @@ def samples(clip: Clip, name: str, default=None):
         return default
     qi, q, ti, t = clip.tracks[name]
     at = np.arange(clip.last + 1)
-    if len(qi) >= 2:
+    if np.array_equal(qi, at):
+        rot = Rotation.from_quat(q)
+    elif len(qi) >= 2:
         rot = Slerp(qi, Rotation.from_quat(q))(at.clip(qi[0], qi[-1]))
     else:
         rot = Rotation.from_quat(np.tile(q[0] if qi else [0, 0, 0, 1], (len(at), 1)))
@@ -191,7 +288,7 @@ def encode(name, poses, clip, fps=None, loop=None, cues=None):
 
 def convert(path: Path, *, name: str, idle=None, reference=None, skeleton=None,
             config=None, fps=None, loop=None, cues=None) -> bytes:
-    clip = Clip(path)
+    clip = Clip(path, sample_fps=fps)
     if (idle is None) != (reference is None):
         raise ValueError("Retargeting requires both idle and reference")
     if idle is None:

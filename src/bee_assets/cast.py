@@ -149,6 +149,43 @@ def load(path: Path) -> CastNode:
     return loads(read_bytes(path, 256 << 20))
 
 
+def require_z_up(root: CastNode):
+    if any(n.kind == b"meta" and "up" in n.props and n.text("up").lower() != "z"
+           for n in root.children):
+        raise ValueError("Export a Z-up CAST animation or model")
+
+
+def animation_info(anim: CastNode) -> dict:
+    rate = anim.array("fr")
+    if rate.shape != (1,) or not 0.001 <= rate[0] <= 65535:
+        raise ValueError("Invalid CAST frame rate")
+    loop = anim.array("lo") if "lo" in anim.props else np.array([0])
+    if loop.shape != (1,) or loop[0] not in (0, 1):
+        raise ValueError("Invalid CAST loop flag")
+    tracks, notes, last = set(), [], 0
+    for node in anim.children:
+        if node.kind == b"skel":
+            tracks.update(b.text("n") for b in node.children if b.kind == b"bone")
+        if node.kind not in (b"curv", b"ntif"):
+            continue
+        frames = node.array("kb")
+        if frames.ndim != 1 or frames.dtype.kind != "u" or not len(frames):
+            raise ValueError("Expected unsigned CAST frame indices")
+        last = max(last, int(frames.max()))
+        if node.kind == b"curv":
+            if np.any(frames[1:] <= frames[:-1]):
+                raise ValueError("CAST curve frames must increase")
+            tracks.add(node.text("nn"))
+        else:
+            name = node.text("n")
+            if (not name.strip() or len(name.encode()) > 1024
+                    or len(notes) + len(frames) > 4097):
+                raise ValueError("Invalid event name or too many CAST events")
+            notes.extend([name, int(f)] for f in frames)
+    return {"fps": float(rate[0]), "loop": bool(loop[0]), "last_frame": last,
+            "tracks": sorted(tracks), "notes": notes}
+
+
 def describe(root: CastNode) -> dict:
     result = {"format": "CAST", "models": [], "animations": []}
     for node in root.children:
@@ -162,12 +199,5 @@ def describe(root: CastNode) -> dict:
                 "materials": [c.text("n") for c in node.children if c.kind == b"matl"],
             })
         elif node.kind == b"anim":
-            result["animations"].append({
-                "name": name,
-                "fps": float(node.array("fr")[0]),
-                "loop": bool(node.array("lo")[0]) if "lo" in node.props else False,
-                "tracks": sorted({c.text("nn") for c in node.children if c.kind == b"curv"}),
-                "notes": [[c.text("n"), int(frame)] for c in node.children
-                          if c.kind == b"ntif" for frame in c.array("kb")],
-            })
+            result["animations"].append({"name": name, **animation_info(node)})
     return result

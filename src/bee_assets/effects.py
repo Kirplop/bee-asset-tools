@@ -1,16 +1,17 @@
-"""Build S2 one-shot sprite effects for ZoneTool."""
+"""Build S2 sprite effects or import existing ZoneTool FX dumps."""
 
 import math
+from pathlib import Path
 from struct import Struct, pack, pack_into
 
-from .paths import asset_name, check_keys, reference_name
+from . import fxdump
+from .paths import asset_name, check_keys, input_file, reference_name
 
-_HEADER_SIZE = 72
-_ELEMENT_SIZE = 360
+_FOREVER = 0x7fffffff
 _VELOCITY = pack("<f144x", 1.0) * 2
 _VISUAL = Struct("<15f60x")
 _FIELDS = {"material", "color", "size", "opacity", "lifetime", "intensity",
-           "position", "flat", "delay"}
+           "position", "flat", "delay", "interval", "atlas"}
 
 
 def _number(value, label, low, high):
@@ -46,15 +47,28 @@ def _sprite(spec):
     if type(flat) is not bool:
         raise ValueError("flat must be a boolean")
 
-    element = bytearray(_ELEMENT_SIZE)
+    columns, rows = _vector(spec.get("atlas", [1, 1]), "atlas", 2, 1, 256)
+    if (any(type(n) is not int or n & (n - 1) for n in (columns, rows))
+            or columns * rows > 256):
+        raise ValueError("atlas requires power-of-two dimensions and at most 256 frames")
+
+    element = bytearray(fxdump.ELEMENT_SIZE)
     pack_into("<I", element, 0, 0x10000042)
-    pack_into("<i", element, 8, 1)
+    if "interval" in spec:
+        interval = spec["interval"]
+        if type(interval) is not int or not 1 <= interval <= 120000:
+            raise ValueError("interval must be an integer from 1 to 120000 ms")
+        pack_into("<ii", element, 8, interval, _FOREVER)
+    else:
+        pack_into("<i", element, 8, 1)
     pack_into("<i", element, 44, delay)
     pack_into("<i", element, 52, lifetime)
     pack_into("<6f", element, 60, position[0], 0, position[1], 0, position[2], 0)
     pack_into("<f", element, 152, math.tau)
     pack_into("<f", element, 172, 0.5)
-    pack_into("<II", element, 180, 0x01000004, 0x00010000)
+    # FX_ATLAS_PLAY_OVER_LIFE, one pass over a power-of-two grid.
+    pack_into("<6Bh", element, 180, 4, 0, 0, 1, columns.bit_length() - 1,
+              rows.bit_length() - 1, columns * rows)
     pack_into("<5B", element, 188, flat, 3, 1, 1, len(size) - 1)
     for offset in (200, 208, 216, 352):
         pack_into("<Q", element, offset, 1)
@@ -79,27 +93,44 @@ def encode(name: str, elements: list) -> tuple[bytes, set[str]]:
     if not isinstance(elements, list) or not 1 <= len(elements) <= 255:
         raise ValueError(f"{name} requires 1 to 255 sprites")
 
-    records = bytearray()
-    payloads = bytearray()
+    looping, single = [], []
     materials = set()
-    runtime_size = _HEADER_SIZE
+    runtime_size = fxdump.HEADER_SIZE
     for index, spec in enumerate(elements):
         try:
             element, payload, material = _sprite(spec)
         except ValueError as exc:
             raise ValueError(f"{name} sprite {index}: {exc}") from exc
-        records.extend(element)
-        payloads.extend(payload)
+        (looping if "interval" in spec else single).append((element, payload))
         materials.add(material)
         # Runtime size excludes ZoneTool serialization tags and material names.
-        runtime_size += _ELEMENT_SIZE + len(_VELOCITY) + _VISUAL.size * len(spec["size"]) + 1
+        runtime_size += fxdump.ELEMENT_SIZE + len(_VELOCITY) + _VISUAL.size * len(spec["size"]) + 1
 
-    header = bytearray(_HEADER_SIZE)
+    header = bytearray(fxdump.HEADER_SIZE)
     pack_into("<Q", header, 0, 1)
-    pack_into("<I", header, 12, runtime_size)
-    pack_into("<I", header, 24, len(elements))
+    pack_into("<4i", header, 12, runtime_size, _FOREVER if looping else 0, len(looping), len(single))
     pack_into("<f", header, 52, 1)
     pack_into("<Q", header, 64, 1)
+    # S2 addresses looping elements first. Their payloads must follow the same order.
+    ordered = looping + single
     data = (pack("<BBI", 8, 1, 1) + header + b"\x06\x01" + name.encode() + b"\0"
-            + pack("<BBI", 8, 1, len(elements)) + records + payloads)
+            + pack("<BBI", 8, 1, len(elements))
+            + b"".join(record for record, _ in ordered) + b"".join(payload for _, payload in ordered))
     return data, materials
+
+
+def prepare(base: Path, name: str, spec) -> tuple[bytes, set[tuple[str, str]]]:
+    """Return the effect and typed zone dependencies for a project entry."""
+    if isinstance(spec, list):
+        data, materials = encode(name, spec)
+        return data, {("material", material) for material in materials}
+    if isinstance(spec, str):
+        spec = {"source": spec}
+    check_keys(spec, {"source"}, "effect")
+    data, _, refs = fxdump.read(input_file(base, spec.get("source")), name)
+    return data, refs
+
+
+def inspect(path: Path) -> dict:
+    """Describe an S2 FX dump and its dependencies without running ZoneTool."""
+    return fxdump.read(path)[1]

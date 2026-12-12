@@ -1,12 +1,96 @@
 """Optional S2 ZoneTool compilation in a disposable copy of the build inputs."""
 import csv
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 
-from .paths import asset_name
+from .paths import asset_name, reference_name
+
+_VERSION = r"v?([0-9]+(?:\.[0-9]+){1,3})"
+_BANNER = re.compile(r"^[ \t]*(?:x64-)?zonetool(?:[ \t]+version)?[ \t:=]+" + _VERSION + r"(?=\s|$)",
+                     re.I | re.M)
+
+
+def _executable(path):
+    path = Path(path)
+    if str(path).startswith(("\\\\", "//")):
+        raise ValueError("Expected a local ZoneTool executable")
+    exe = path.resolve(strict=True)
+    if (not exe.is_file() or exe.drive.startswith("\\\\")
+            or (os.name == "nt" and exe.suffix.lower() != ".exe")):
+        raise ValueError("Expected a ZoneTool executable")
+    return exe
+
+
+def _file_version(exe):
+    """Read the Windows VS_FIXEDFILEINFO resource without loading the tool."""
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    api = ctypes.WinDLL("version", winmode=0x800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+    size = api.GetFileVersionInfoSizeW(str(exe), None)
+    if not 0 < size <= 1 << 20:
+        return None
+    data = ctypes.create_string_buffer(size)
+    fields = ctypes.POINTER(ctypes.c_uint32)()
+    length = ctypes.c_uint()
+    if (api.GetFileVersionInfoW(str(exe), 0, size, data)
+            and api.VerQueryValueW(data, "\\", ctypes.byref(fields), ctypes.byref(length))
+            and length.value >= 16 and fields[0] == 0xFEEF04BD):
+        high, low = fields[2:4]
+        if high or low:
+            return f"{high >> 16}.{high & 65535}.{low >> 16}.{low & 65535}"
+
+
+def _invoke(exe, stage, *args, **options):
+    return subprocess.run(
+        [str(exe), "-game", "s2", "-path", str(stage), *args],
+        cwd=stage, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options,
+    )
+
+
+def _query(exe, stage, command):
+    # Older builds may open a prompt or print usage instead of answering.
+    with TemporaryFile() as output:
+        try:
+            result = _invoke(exe, stage, command, timeout=3, stdout=output)
+        except subprocess.TimeoutExpired:
+            return ""
+        if result.returncode:
+            return ""
+        output.seek(0)
+        return output.read(65536).decode("utf-8", "replace")
+
+
+def probe_zonetool(executable: Path) -> dict:
+    """Report only recognized commands and explicit version information."""
+    return _probe(_executable(executable))
+
+
+def _probe(exe):
+    version = _file_version(exe)
+    source = "file" if version else None
+    with TemporaryDirectory() as tmp:
+        stage = Path(tmp).resolve()
+        help_text = _query(exe, stage, "help")
+        commands = re.findall(r"^[ \t]*(buildzone|dumpasset|verifyzone|listzone)(?=\s|$)",
+                              help_text, re.I | re.M)
+        for command in ("help", "--version"):
+            if version:
+                break
+            text = help_text if command == "help" else _query(exe, stage, command)
+            banner = _BANNER.search(text)
+            if command == "--version" and not banner:
+                banner = re.fullmatch(_VERSION, text.strip(), re.I)
+            if banner:
+                version, source = banner[1], command
+    return {"version": version, "version_source": source,
+            "capabilities": sorted({name.lower() for name in commands}), "confirmed": []}
 
 
 def _model_base(data: bytes, name: str) -> bytes:
@@ -32,36 +116,34 @@ def _rows(path):
 def compile_zone(root: Path, zone: str, executable: Path, *, direct=False):
     """Compile a generated tree using an explicitly selected local executable."""
     asset_name(zone)
-    exe = Path(executable).resolve(strict=True)
-    if (not exe.is_file() or exe.drive.startswith("\\\\")
-            or (os.name == "nt" and exe.suffix.lower() != ".exe")):
-        raise ValueError("Expected a ZoneTool executable")
+    exe = _executable(executable)
     with TemporaryDirectory(dir=root.parent) as tmp:
         stage = Path(tmp).resolve()
         for name in ("zone_source", "zonetool"):
             shutil.copytree(root / name, stage / name)
 
-        def run(*args):
+        confirmed = set()
+
+        def run(command, *args):
+            flags = ["-no_cache"] if command == "buildzone" else []
             try:
-                result = subprocess.run(
-                    [str(exe), "-game", "s2", "-path", str(stage), *args],
-                    cwd=stage, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    timeout=300, encoding="utf-8", errors="replace",
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
+                result = _invoke(exe, stage, *flags, command, *args, timeout=300,
+                                 stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
             except subprocess.TimeoutExpired as exc:
-                raise ValueError(f"ZoneTool timed out on {args[0]}") from exc
+                raise ValueError(f"ZoneTool timed out on {command}") from exc
             output = result.stdout
             if result.returncode or "[ ERROR ]" in output or "[ FATAL ]" in output:
-                raise ValueError(f"ZoneTool {' '.join(args)} failed\n{output[-2000:]}")
+                raise ValueError(f"ZoneTool {command} {' '.join(args)} failed\n{output[-2000:]}")
+            confirmed.add(command)
             return output
 
         wanted = _rows(stage / "zone_source" / (zone + ".csv"))
         models = sorted(row[1] for row in wanted if len(row) == 2 and row[0] == "xmodel")
         for name in models:
             asset_name(name)
+        report = _probe(exe)
         zone_file = stage / "zone" / (zone + ".ff")
-        run("-no_cache", "buildzone", zone)
+        run("buildzone", zone)
         if models and not direct:
             folder = stage / "zonetool" / zone
             for model in models:
@@ -78,7 +160,7 @@ def compile_zone(root: Path, zone: str, executable: Path, *, direct=False):
                     target.write_bytes(data)
             (stage / "dump").rename(stage / "first-pass")
             zone_file.unlink()
-            run("-no_cache", "buildzone", zone)
+            run("buildzone", zone)
         check = run("verifyzone", zone)
         if f'zone "{zone}" passed' not in check.splitlines():
             raise ValueError(f"Zone verification was inconclusive\n{check[-1000:]}")
@@ -86,5 +168,10 @@ def compile_zone(root: Path, zone: str, executable: Path, *, direct=False):
         packed = _rows(stage / "asset_listing" / "s2" / (zone + ".zone"))
         if missing := wanted - packed:
             raise ValueError(f"Zone is missing {len(missing)} entries, including {min(missing)}")
+        report["confirmed"] = sorted(confirmed)
+        report["capabilities"] = sorted(confirmed.union(report["capabilities"]))
+        report["external"] = sorted([reference_name(row[0]), reference_name(row[2])]
+                                    for row in packed if len(row) == 3 and row[1] == "")
         (root / "zone").mkdir()
         shutil.copyfile(zone_file, root / "zone" / zone_file.name)
+        return report

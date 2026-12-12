@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bee-asset-tools"
-version = "0.2.1"
+version = "0.3.0"
 description = "Bee’s Asset Tools prepares assets for S2 ZoneTool."
 readme = "README.md"
 license = {file = "LICENSE"}

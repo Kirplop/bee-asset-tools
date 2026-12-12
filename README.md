@@ -1,6 +1,6 @@
 # Bee’s Asset Tools
 
-An independent toolkit for Call of Duty: WWII modding. Convert exported assets, build an S2 ZoneTool project and verify the compiled fastfile.
+Convert exported assets for Call of Duty: WWII, prepare an S2 ZoneTool project and check its dependencies. You can do this without installing S2x. Compiling and verifying a fastfile requires S2 ZoneTool.
 
 ## Install
 
@@ -28,7 +28,7 @@ bee-assets build sample/project.json out
 bee-assets inspect out/zonetool/mod/xanim/demo_bob.cast
 ```
 
-Look for `demo_peak` at frame 15. The build writes three assets to `out/zonetool/mod/` and lists them in `out/zone_source/mod.csv`.
+Look for `demo_peak` at frame 15. The build writes three assets to `out/zonetool/mod/`, lists them in `out/zone_source/mod.csv` and saves a report in `out/compatibility.json`. Use `--check` to print the report without keeping the build files.
 
 ## Use your own assets
 
@@ -37,22 +37,64 @@ Start with [a project file](docs/projects.md) or convert files individually. Exp
 | Guide | Input | Output |
 | --- | --- | --- |
 | [Models](docs/models.md) | Embedded GLB with triangle meshes | CAST model |
-| [Animations](docs/rigs.md) | Type 1 v19 clip, optional target pose | CAST animation |
+| [Animation retargeting](docs/rigs.md) | Type 1 v19, CAST or skinned GLB clip and an optional target pose | CAST animation |
 | [Sounds](docs/sounds.md) | WAV files and an optional S2 alias template | 48 kHz PCM samples and aliases |
-| [Effects](docs/effects.md) | Sprite definitions and material names | ZoneTool FX binary |
+| [Sprite settings](docs/effects.md) | Sprite definitions or supported S2 FX dumps | ZoneTool FX binary |
 | [Projects](docs/projects.md) | Asset mappings, DDS textures, S2 templates and optional GSC scripts | Zone source, asset files and optional mod metadata |
 
 Use assets you have permission to use. Keep local exports under `local/` or outside the repository. Choose new filenames and empty output directories.
+
+### Animations
+
+Use `anim` or a project's `animations` entries to convert a clip. The same input formats work with `--idle`. Supply a Z-up CAST animation or model for `--reference` when retargeting.
+
+```sh
+bee-assets inspect turn.glb
+bee-assets anim turn.glb turn.cast --fps 60 --loop
+bee-assets anim turn.cast faster.cast --fps 72
+```
+
+- **GLB** requires one skin and one animation. Use `LINEAR` or `STEP` translation and rotation on skin joints. The default sample rate is 30 fps. In the example, the first conversion samples the motion at 60 fps.
+- **CAST** accepts one Z-up animation with absolute local translation and quaternion rotation curves. As with v19, `--fps` changes playback speed. The second conversion plays the same frames at 72 fps.
+
+### Effects
+
+Each entry under `effects` can be a list of sprites or a path to an S2 ZoneTool FX dump. Run `bee-assets inspect glow.bin` to see the element types and dependencies before importing a dump.
+
+The importer supports billboard, oriented and rotated sprites, tails, lines, clouds, spark clouds, models, omni lights, sounds and child effects. Supply the referenced assets in the project or the target zones.
+
+For repeating sprites, set `interval` to the time between spawns in milliseconds. Set `atlas` to `[columns, rows]` to play a texture sheet once over each sprite's lifetime. Both dimensions must be powers of two, with at most 256 frames in total.
+
+## Check map and script dependencies
+
+Repeat `--inventory` for each map or shared zone the game loads. Use the listings from ZoneTool's `listzone` command. The checker matches asset type and name. A row such as `material,halo` supplies a material. A row such as `material,,halo` only references it.
+
+Try a strict check with the demo's only external asset and an example script function in PowerShell.
+
+```powershell
+'material,$default' | Set-Content -Encoding ascii sample/map.zone
+'{"functions":["getWeather"]}' | Set-Content -Encoding ascii sample/host.json
+bee-assets build sample/project.json --check --strict `
+  --inventory sample/map.zone --runtime sample/host.json `
+  --require-function getWeather
+```
+
+For your own project, list required functions in the top-level `required_functions` array in `project.json` or repeat `--require-function`. The runtime profile lists available functions. The checker uses these declarations without running scripts or querying a client. If your scripts need no extra functions, set `"required_functions": []`.
+
+The report gives separate results for `references` and `functions`. A dependency can be `missing` from the supplied data or `unchecked` when the necessary information is absent. With `--strict`, either result prints the report and exits with code 1 before writing the output directory.
 
 ## Compile a fastfile
 
 Supply a trusted S2 ZoneTool executable. Replace the example path with its location on your machine.
 
 ```powershell
+bee-assets probe --zonetool .\tools\zonetool.exe
 bee-assets build sample/project.json compiled --zonetool .\tools\zonetool.exe
 ```
 
-The compiler runs `verifyzone` and checks the packed asset list before writing `compiled/zone/mod.ff`. Review any supplied templates and scripts before loading the mod.
+`probe` runs the tool and reports its version and advertised commands. The version is `null` if it cannot be detected. A build probes automatically and lists successful commands under `confirmed`.
+
+The compiler runs `verifyzone` and checks the packed asset list before writing `compiled/zone/mod.ff`. The report includes external references discovered during compilation. A `verified` fastfile can still have missing map assets or script functions. Review supplied templates and scripts before loading the mod.
 
 ## Tests
 

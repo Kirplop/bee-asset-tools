@@ -6,49 +6,20 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .cast import load
-from .motion import Clip, rest, samples
+from .cast import load, require_z_up
+from .motion import Clip, cast_tracks, rest, samples
 
 Pose = tuple[np.ndarray, Rotation]
 
 
 def _read_reference(path):
-    nodes = [n for n in load(path).children if n.kind in (b"anim", b"modl")]
+    root = load(path)
+    require_z_up(root)
+    nodes = [n for n in root.children if n.kind in (b"anim", b"modl")]
     if len(nodes) != 1:
         raise ValueError("Expected one reference animation or model")
-    channels = {}
-    for node in nodes[0].children:
-        if node.kind == b"skel":
-            for bone in node.children:
-                if bone.kind != b"bone":
-                    continue
-                values = channels.setdefault(bone.text("n"), {})
-                for key, names in (("lp", ("tx", "ty", "tz")), ("lr", ("rq",))):
-                    if key in bone.props:
-                        vec = bone.array(key)
-                        if vec.shape != (1, 3 if key == "lp" else 4):
-                            raise ValueError(f"Invalid reference bone property {key}")
-                        for name, value in zip(names, vec[0] if key == "lp" else vec):
-                            values.setdefault(name, value)
-        if node.kind == b"curv":
-            key = node.text("kp")
-            if key not in ("tx", "ty", "tz", "rq"):
-                continue
-            if "m" in node.props and node.text("m") != "absolute":
-                raise ValueError("Reference curves must use absolute local transforms")
-            data = node.array("kv")
-            if not len(data) or data.shape[1:] != ((4,) if key == "rq" else ()):
-                raise ValueError(f"Invalid reference curve {key}")
-            channels.setdefault(node.text("nn"), {})[key] = data[0]
-
-    result = {}
-    for name, values in channels.items():
-        xyz = np.array([values.get("t" + axis, 0) for axis in "xyz"], float)
-        q = values.get("rq", [0, 0, 0, 1])
-        if not np.isfinite(xyz).all() or not np.isfinite(q).all():
-            raise ValueError(f"Nonfinite reference pose for {name}")
-        result[name] = xyz, Rotation.from_quat(q)
-    return result
+    tracks = cast_tracks(nodes[0], reference=True)
+    return {name: (pos[0], Rotation.from_quat(rot[0])) for name, (_, rot, _, pos) in tracks.items()}
 
 
 def _names(key, items):

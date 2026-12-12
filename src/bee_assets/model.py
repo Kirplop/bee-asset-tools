@@ -364,11 +364,16 @@ def _load(path):
 def inspect(path: Path) -> dict:
     """List the active scene's names and counts without writing a CAST file."""
     scene = _load(path)
-    return {
+    result = {
         "format": "glb", "bones": scene.names, "skinned": bool(scene.joints),
         "materials": list(dict.fromkeys(mat for _, _, mat in scene.parts)),
         "meshes": len(scene.parts), "vertices": scene.vertices, "triangles": scene.triangles,
     }
+    if scene.doc.get("animations"):
+        from .glb_motion import describe
+
+        result["animations"] = describe(scene)
+    return result
 
 
 def convert(path: Path, *, name: str, materials=None, hide=None, scale=1.0) -> bytes:

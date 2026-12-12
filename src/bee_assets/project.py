@@ -4,10 +4,11 @@ from __future__ import annotations
 import csv
 import json
 import shutil
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import cast, definitions, effects, model, motion, sound
+from . import __version__, cast, compatibility, definitions, effects, model, motion, sound
 from .paths import asset_name, check_keys, input_file, linked, mapping, reference_name
 
 _SLOTS = {"color": 2695565377, "normal": 1507003663, "specular": 887934131, "occlusion": 1610742065}
@@ -87,10 +88,11 @@ def _material(base, name, spec):
     return data, refs
 
 
-def _assemble(manifest, root, zone):
+def _assemble(manifest, root, zone, required_functions, runtime):
     asset_name(zone)
     cfg = mapping(manifest)
-    check_keys(cfg, _SECTIONS | {"sounds", "animation_defaults", "references", "mod"}, "project")
+    check_keys(cfg, _SECTIONS | {"sounds", "animation_defaults", "references", "mod",
+                                "required_functions"}, "project")
     base = manifest.parent
     defaults = cfg.get("animation_defaults", {})
     check_keys(defaults, _ANIM_KEYS, "animation_defaults")
@@ -113,6 +115,7 @@ def _assemble(manifest, root, zone):
         refs.update(_external(kind, name) for name in names)
     if "mod" in cfg:
         definitions.stage_mod(base, root, cfg["mod"])
+    required = compatibility.functions(cfg, required_functions, runtime)
     if "sounds" in cfg:
         sound.build(input_file(base, cfg["sounds"]), assets)
         fragment = assets / "zone.csv"
@@ -178,14 +181,20 @@ def _assemble(manifest, root, zone):
             reserve(len(data))
             dest.write_bytes(data)
             entries.append((kind, name))
+    dependencies = {}
     for name, elements in cfg["effects"].items():
-        data, materials = effects.encode(name, elements)
-        refs.update(_external("material", material) for material in materials)
+        data, needed = effects.prepare(base, name, elements)
+        refs.update(_external(kind, asset) for kind, asset in needed)
+        dependencies[name] = sorted(asset for kind, asset in needed
+                                    if kind == "fx" and asset in cfg["effects"])
         path = assets / "fx" / (name + ".bin")
         path.parent.mkdir(parents=True, exist_ok=True)
         reserve(len(data))
         path.write_bytes(data)
-        entries.append(("fx", name))
+    try:
+        entries.extend(("fx", name) for name in TopologicalSorter(dependencies).static_order())
+    except CycleError as exc:
+        raise ValueError(f"Circular effect reference: {' -> '.join(exc.args[1])}") from exc
     for name, spec in cfg["weapons"].items():
         data = definitions.weapon(base, name, spec)
         path = assets / "weapons" / (name + ".json")
@@ -207,7 +216,8 @@ def _assemble(manifest, root, zone):
     csv_path.parent.mkdir()
     with csv_path.open("w", encoding="utf-8", newline="") as stream:
         csv.writer(stream, lineterminator="\n").writerows(external + entries)
-    return {"zone": zone, "assets": len(entries), "external": [[kind, name] for kind, _, name in external]}
+    return {"zone": zone, "assets": len(entries), "external": [[kind, name] for kind, _, name in external],
+            "functions": required}
 
 
 def output_tree(output, writer):
@@ -234,18 +244,30 @@ def output_tree(output, writer):
     return result
 
 
-def build(manifest: Path, output: Path | None = None, zone="mod", *, zonetool=None, direct=False) -> dict:
+def build(manifest: Path, output: Path | None = None, zone="mod", *, zonetool=None, direct=False,
+          runtime=None, required_functions=(), inventories=(), strict=False) -> dict:
     """Pass no output directory for a validation build."""
     if direct and zonetool is None:
         raise ValueError("--direct requires --zonetool")
 
     def assemble(root):
-        report = _assemble(Path(manifest), root, zone)
+        report = _assemble(Path(manifest), root, zone, required_functions, runtime)
+        report.update(toolkit=__version__, verified=False, zonetool=None)
         if zonetool is not None:
             from .compiler import compile_zone
 
-            compile_zone(root, zone, zonetool, direct=direct)
+            tool = compile_zone(root, zone, zonetool, direct=direct)
+            external = report["external"] + tool.pop("external")
+            report["external"] = [list(key) for key in sorted(set(map(tuple, external)))]
+            report["zonetool"] = tool
             report["verified"] = True
+        report["references"] = compatibility.references(report["external"], inventories)
+        report["references"]["source"] = "packed" if report["verified"] else "project"
+        if strict and any(report[key]["status"] in {"unchecked", "missing"}
+                          for key in ("functions", "references")):
+            raise compatibility.IncompatibleTarget(report)
+        if output is not None:
+            (root / "compatibility.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         return report
 
     return output_tree(output, assemble)

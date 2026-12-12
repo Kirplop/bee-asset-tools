@@ -12,6 +12,7 @@ dist/
 .DS_Store
 Thumbs.db
 *.local.json
+compatibility.json
 local/
 out/
 /sample/
