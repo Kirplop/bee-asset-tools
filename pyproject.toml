@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=70.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bee-asset-tools"
+version = "0.2.1"
+description = "Bee’s Asset Tools prepares assets for S2 ZoneTool."
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23.5", "scipy>=1.10"]
+
+[project.scripts]
+bee-assets = "bee_assets.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["bee_assets*"]
