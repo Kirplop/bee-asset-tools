@@ -1,6 +1,6 @@
 # Bee’s Asset Tools
 
-Convert exported assets for Call of Duty: WWII, prepare an S2 ZoneTool project and check its dependencies. You can do this without installing S2x. Compiling and verifying a fastfile requires S2 ZoneTool.
+Bee’s Asset Tools (BAT) converts exported assets for Call of Duty: WWII, prepares an S2 ZoneTool project and checks its dependencies. You can do this without installing S2x. Compiling and verifying a fastfile requires S2 ZoneTool.
 
 ## Install
 
@@ -45,6 +45,8 @@ Start with [a project file](docs/projects.md) or convert files individually. Exp
 Use assets you have permission to use. Keep local exports under `local/` or outside the repository. Choose new filenames and empty output directories.
 
 ### Animations
+
+For first-person arms, follow [Retarget a held object to S2 hands](docs/retargeting.md). It covers choosing a reference pose, checking the grip and converting a set of clips.
 
 Use `anim` or a project's `animations` entries to convert a clip. The same input formats work with `--idle`. Supply a Z-up CAST animation or model for `--reference` when retargeting.
 

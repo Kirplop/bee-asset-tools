@@ -84,6 +84,54 @@ Each alias copies the first row of its template. Choose a complete alias dump wi
 
 For conditional variations, use a default sample first, then group variations by context. For example, `["echo_a", {"sample": "echo_b", "context": "room"}]` references a context called `room`. That context must exist in your target zone.
 
+## Connect an exported sound to a clip
+
+The [retargeting example](retargeting.md) has a cue named `sndnt#fly_paralyzer_pullout` on frame 21. The cue marks when to play a sound. The S2 alias chooses the sample and how it plays.
+
+If you used OpenAssetTools to export a T6 sound bank, use the WAVs and `.aliases.csv` as inputs to this process. BAT reads a JSON manifest. The CSV lookup is manual.
+
+1. Find the row with `Name` equal to `fly_paralyzer_pullout`. Follow `FileSource` to the exported WAV and copy it next to `project.json` as `raise.wav`.
+2. Match `PanType` and `Looping` to a loaded S2 alias template. For this cue, save a non-looping 2D template with zero start delay as `handling.json`. BAT checks the mode and loop flags and inherits `startDelay` from the template.
+3. Save the following as `audio.json` in the same folder. This mix uses 100 as the source level for unity gain, so a source volume of 91 becomes −9 dB. Choose the reference level for your own mix before converting `VolMin` and `VolMax`.
+
+```json
+{
+  "samples": {"raise_sample": "raise.wav"},
+  "aliases": {
+    "raise_sound": {
+      "template": "handling.json",
+      "samples": ["raise_sample"],
+      "mode": "2d",
+      "loop": false,
+      "volume_db": -9,
+      "pitch_cents": 0,
+      "polyphony": 8
+    }
+  }
+}
+```
+
+Add `"sounds": "audio.json"` at the top level of `project.json`. Replace the value of `held_raise` under `animations` with this object.
+
+```json
+{
+  "source": "raise.xanim",
+  "loop": false,
+  "cues": {"sndnt#fly_paralyzer_pullout": "raise_click"}
+}
+```
+
+```sh
+bee-assets build project.json out-audio
+bee-assets inspect out-audio/zonetool/mod/xanim/held_raise.cast
+```
+
+Look for `raise_click` at frame 21 in `notes`. Each `cues` object keeps only the listed events plus the final `end` marker. Include any other cues you need.
+
+In the S2 definition, set one available entry of `notetrackSoundMap` to `{"Key": "raise_click", "Value": "raise_sound"}`. The key matches the exported event. The value matches the alias in `audio.json`.
+
+For larger exports, group rows by `Name`. List matching variations in source order under `samples` and reuse a sample ID for repeated files. Check that the rows share playback settings before grouping them. A `Secondary` names another alias that plays alongside the first. Check rows with a blank `FileSource` for such links before skipping them.
+
 ## Pack the results
 
 Copy `loaded_sound/` and, if generated, `sounds/` into your ZoneTool mod asset directory. Merge `zone.csv` into the zone source before any assets that reference these aliases. It lists external curve and context references first, then samples and dependency-ordered aliases. Supply any additional assets required by your template. Use the alias ID in your mod's sound fields or animation cue mapping. Verify the packed zone and test both local and remote playback in-game.

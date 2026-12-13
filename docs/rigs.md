@@ -1,13 +1,15 @@
 # Animations
 
-Use a type 1 v19 clip. The importer reads the header, so the filename can omit the extension.
+For a worked example with first-person arms, see [Retarget a held object to S2 hands](retargeting.md).
+
+Use a type 1 v19 clip, a Z-up CAST animation or a [skinned GLB animation](../README.md#animations). The importer reads the header, so a v19 filename can omit the extension.
 
 ```sh
 bee-assets inspect open.xanim
 bee-assets anim open.xanim open.cast
 ```
 
-Without a target pose the converter keeps the source tracks. Use `--fps` to change playback speed without resampling and `--loop` or `--no-loop` to override looping.
+Without a target pose the converter keeps the source tracks. For v19 and CAST, `--fps` changes playback speed without resampling. For GLB it sets the sample rate. Use `--loop` or `--no-loop` to override looping.
 
 Pass `--cues events.json` to keep and rename selected events. For example, `{"click": "door_click"}` keeps only `click` and names it `door_click`. To play a sound on that event, map `door_click` to a sound alias in your mod. Each output clip gets a final `end` marker.
 
@@ -23,7 +25,7 @@ bee-assets anim raise raise.cast --idle idle --reference pose.cast --skeleton pr
 
 The default solver matches each source wrist position while keeping the target upper arm and forearm lengths. It uses the source elbow bend to orient the arm, then adjusts shoulder position. The digit bases define palm orientation. Finger rotations transfer relative to the idle grip. A clip containing only `tag_torso` passes through for transitions.
 
-Supply `--skeleton` to include the animated joints of a held model. Without it, the solver copies source tracks whose canonical names do not begin with `j_`. Add any other tracks to `passthrough`. Arms and fingers are solved separately.
+Supply the held model as a GLB or CAST model with `--skeleton` to include its animated joints. Without it, the solver copies source tracks whose canonical names do not begin with `j_`. Add any other tracks to `passthrough`. Arms and fingers are solved separately.
 
 Use `--rig rig.json` to change the defaults. This example adapts a single left arm with renamed shoulder and wrist joints.
 
