@@ -3,7 +3,9 @@
 import json
 import math
 import re
+from copy import deepcopy
 
+from . import tracks
 from .paths import asset_name, check_keys, input_file, mapping, read_bytes, reference_name
 
 
@@ -36,6 +38,8 @@ def _validate(value, field):
         if field.endswith(".szDisplayName"):
             if len(value) > 255 or not value.isprintable():
                 raise ValueError(f"Invalid display name in {field}")
+        elif value.startswith("#") and re.search(r"\.notetrackFXMap\.[0-9]+\.Key\Z", field):
+            asset_name(value[1:])
         else:
             reference_name(value)
     elif type(value) is int and not -(1 << 31) <= value < (1 << 32):
@@ -44,31 +48,64 @@ def _validate(value, field):
         raise ValueError(f"Float out of range in {field}")
 
 
-def weapon(base, name, spec):
+def weapon(base, name, spec, clips, aimed_release):
     asset_name(name)
-    check_keys(spec, {"template", "overrides"}, "weapon")
+    fields = {"template", "overrides"}
+    if isinstance(spec, dict) and "animationTracks" in spec:
+        fields.update(("animationTracks", "trackMode", "idle", "emptyIdle"))
+    check_keys(spec, fields, "weapon")
     data = mapping(input_file(base, spec.get("template")))
     if not isinstance(data.get("szInternalName"), str):
         raise ValueError(f"Missing szInternalName in template for {name}")
     data["szInternalName"] = name
+    profiles = {}
     try:
+        if "animationTracks" in spec:
+            template = deepcopy(data)
         _patch(data, spec.get("overrides", {}), name)
         if data["szInternalName"] != name:
             raise ValueError(f"Conflicting szInternalName for {name}")
+        if "animationTracks" in spec:
+            profiles = tracks.allocate(template, data, spec, clips, aimed_release)
         _validate(data, name)
     except RecursionError as exc:
         raise ValueError(f"Excessive nesting in {name}") from exc
-    return (json.dumps(data, allow_nan=False, indent=2) + "\n").encode()
+    return (json.dumps(data, allow_nan=False, indent=2) + "\n").encode(), profiles
+
+
+def _sustained_fire(settings):
+    check_keys(settings, {"aimedRelease", "emptyReload", "surfaceEffects"}, "sustainedFire")
+    for key in ("aimedRelease", "emptyReload"):
+        names = settings.get(key, [])
+        if not isinstance(names, list) or len(names) > 8192:
+            raise ValueError(f"Expected a list of weapon names for {key}")
+        for name in names:
+            if not isinstance(name, str):
+                raise ValueError(f"Invalid weapon name for {key}")
+            asset_name(name.removesuffix(":alt"))
+    surfaces = settings.get("surfaceEffects", {})
+    if not isinstance(surfaces, dict):
+        raise ValueError("Expected an object for surfaceEffects")
+    for beam, effects in surfaces.items():
+        reference_name(beam)
+        if effects is not False:
+            check_keys(effects, {"floor", "wall", "ceiling"}, "surfaceEffects")
+            for effect in effects.values():
+                if effect is not False:
+                    reference_name(effect)
+    return settings
 
 
 def stage_mod(base, root, spec):
-    check_keys(spec, {"name", "mode", "version", "scripts"}, "mod")
+    check_keys(spec, {"name", "mode", "version", "scripts", "sustainedFire"}, "mod")
     meta = {}
     for key in ("name", "mode", "version"):
         value = spec.get(key)
         if not isinstance(value, str) or not value.strip() or not value.isprintable() or len(value) > 128:
             raise ValueError(f"Invalid mod {key}")
         meta[key] = value
+    if "sustainedFire" in spec:
+        meta["sustainedFire"] = _sustained_fire(spec["sustainedFire"])
     scripts = spec.get("scripts", [])
     if not isinstance(scripts, list) or len(scripts) > 1024:
         raise ValueError("Expected an array of at most 1024 scripts")
@@ -86,4 +123,4 @@ def stage_mod(base, root, spec):
         target = root / "scripts" / name
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_bytes(data)
-    (root / "meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+    return meta

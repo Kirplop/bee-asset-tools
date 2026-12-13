@@ -113,8 +113,7 @@ def _assemble(manifest, root, zone, required_functions, runtime):
         if not isinstance(names, list) or len(names) > 4096:
             raise ValueError(f"Expected at most 4096 {kind} references")
         refs.update(_external(kind, name) for name in names)
-    if "mod" in cfg:
-        definitions.stage_mod(base, root, cfg["mod"])
+    meta = definitions.stage_mod(base, root, cfg["mod"]) if "mod" in cfg else {}
     required = compatibility.functions(cfg, required_functions, runtime)
     if "sounds" in cfg:
         sound.build(input_file(base, cfg["sounds"]), assets)
@@ -195,13 +194,29 @@ def _assemble(manifest, root, zone, required_functions, runtime):
         entries.extend(("fx", name) for name in TopologicalSorter(dependencies).static_order())
     except CycleError as exc:
         raise ValueError(f"Circular effect reference: {' -> '.join(exc.args[1])}") from exc
+    clips = set(cfg["animations"]).union(references.get("xanim", []))
+    aimed_release = {key.removesuffix(":alt").casefold()
+                     for key in meta.get("sustainedFire", {}).get("aimedRelease", [])}
+    profiles = {}
     for name, spec in cfg["weapons"].items():
-        data = definitions.weapon(base, name, spec)
+        try:
+            data, bindings = definitions.weapon(base, name, spec, clips, aimed_release)
+        except ValueError as exc:
+            raise ValueError(f"weapon {name!r}: {exc}") from exc
+        profiles.update(bindings)
         path = assets / "weapons" / (name + ".json")
         path.parent.mkdir(exist_ok=True)
         reserve(len(data))
         path.write_bytes(data)
         entries.append(("weapon", name))
+    if profiles:
+        if not meta:
+            raise ValueError("Include a mod section to stage animationTracks")
+        if len({clip.casefold() for clip in clips}) != len(clips):
+            raise ValueError("Case-insensitive name collision in animation references")
+        meta["viewmodelAnimations"] = profiles
+    if meta:
+        (root / "meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
     if not entries:
         raise ValueError("Project contains no assets")
     defined = {(kind, name.casefold()): name for kind, name in entries}
@@ -216,8 +231,11 @@ def _assemble(manifest, root, zone, required_functions, runtime):
     csv_path.parent.mkdir()
     with csv_path.open("w", encoding="utf-8", newline="") as stream:
         csv.writer(stream, lineterminator="\n").writerows(external + entries)
-    return {"zone": zone, "assets": len(entries), "external": [[kind, name] for kind, _, name in external],
-            "functions": required}
+    report = {"zone": zone, "assets": len(entries),
+              "external": [[kind, name] for kind, _, name in external], "functions": required}
+    if profiles:
+        report["viewmodelAnimations"] = profiles
+    return report
 
 
 def output_tree(output, writer):
@@ -256,7 +274,8 @@ def build(manifest: Path, output: Path | None = None, zone="mod", *, zonetool=No
         if zonetool is not None:
             from .compiler import compile_zone
 
-            tool = compile_zone(root, zone, zonetool, direct=direct)
+            tool = compile_zone(root, zone, zonetool, direct=direct,
+                                profiles=report.get("viewmodelAnimations", {}))
             external = report["external"] + tool.pop("external")
             report["external"] = [list(key) for key in sorted(set(map(tuple, external)))]
             report["zonetool"] = tool

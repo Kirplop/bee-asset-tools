@@ -7,7 +7,8 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
-from .paths import asset_name, reference_name
+from . import tracks
+from .paths import asset_name, mapping, reference_name
 
 _VERSION = r"v?([0-9]+(?:\.[0-9]+){1,3})"
 _BANNER = re.compile(r"^[ \t]*(?:x64-)?zonetool(?:[ \t]+version)?[ \t:=]+" + _VERSION + r"(?=\s|$)",
@@ -113,7 +114,7 @@ def _rows(path):
         return set(map(tuple, csv.reader(stream)))
 
 
-def compile_zone(root: Path, zone: str, executable: Path, *, direct=False):
+def compile_zone(root: Path, zone: str, executable: Path, *, direct=False, profiles=()):
     """Compile a generated tree using an explicitly selected local executable."""
     asset_name(zone)
     exe = _executable(executable)
@@ -168,6 +169,12 @@ def compile_zone(root: Path, zone: str, executable: Path, *, direct=False):
         packed = _rows(stage / "asset_listing" / "s2" / (zone + ".zone"))
         if missing := wanted - packed:
             raise ValueError(f"Zone is missing {len(missing)} entries, including {min(missing)}")
+        for name in sorted({key.removesuffix(":alt") for key in profiles}):
+            asset_name(name)
+            run("dumpasset", "weapon", name, zone)
+            weapon = Path("weapons") / (name + ".json")
+            tracks.verify(mapping(root / "zonetool" / zone / weapon),
+                          mapping(stage / "dump" / "assets" / weapon))
         report["confirmed"] = sorted(confirmed)
         report["capabilities"] = sorted(confirmed.union(report["capabilities"]))
         report["external"] = sorted([reference_name(row[0]), reference_name(row[2])]
