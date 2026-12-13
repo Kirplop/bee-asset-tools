@@ -86,13 +86,13 @@ For conditional variations, use a default sample first, then group variations by
 
 ## Connect an exported sound to a clip
 
-The [retargeting example](retargeting.md) has a cue named `sndnt#fly_paralyzer_pullout` on frame 21. The cue marks when to play a sound. The S2 alias chooses the sample and how it plays.
+Run `bee-assets inspect raise.xanim` on the moving clip from the [retargeting example](retargeting.md). Choose an event from `notes` and record its frame. This example uses `click` as the source event. Substitute the exact name from your clip.
 
 If you used OpenAssetTools to export a T6 sound bank, use the WAVs and `.aliases.csv` as inputs to this process. BAT reads a JSON manifest. The CSV lookup is manual.
 
-1. Find the row with `Name` equal to `fly_paralyzer_pullout`. Follow `FileSource` to the exported WAV and copy it next to `project.json` as `raise.wav`.
+1. Find the alias for the event in the source data. Follow its `FileSource` to the exported WAV and copy it next to `project.json` as `raise.wav`.
 2. Match `PanType` and `Looping` to a loaded S2 alias template. For this cue, save a non-looping 2D template with zero start delay as `handling.json`. BAT checks the mode and loop flags and inherits `startDelay` from the template.
-3. Save the following as `audio.json` in the same folder. This mix uses 100 as the source level for unity gain, so a source volume of 91 becomes −9 dB. Choose the reference level for your own mix before converting `VolMin` and `VolMax`.
+3. Save the following as `audio.json` in the same folder. This example lowers the sample by 9 dB. Adjust `volume_db` for your mix.
 
 ```json
 {
@@ -117,7 +117,7 @@ Add `"sounds": "audio.json"` at the top level of `project.json`. Replace the val
 {
   "source": "raise.xanim",
   "loop": false,
-  "cues": {"sndnt#fly_paralyzer_pullout": "raise_click"}
+  "cues": {"click": "raise_click"}
 }
 ```
 
@@ -126,7 +126,7 @@ bee-assets build project.json out-audio
 bee-assets inspect out-audio/zonetool/mod/xanim/held_raise.cast
 ```
 
-Look for `raise_click` at frame 21 in `notes`. Each `cues` object keeps only the listed events plus the final `end` marker. Include any other cues you need.
+Look for `raise_click` at the original frame in `notes`. Each `cues` object keeps only the listed events plus the final `end` marker. Include any other cues you need.
 
 In the S2 definition, set one available entry of `notetrackSoundMap` to `{"Key": "raise_click", "Value": "raise_sound"}`. The key matches the exported event. The value matches the alias in `audio.json`.
 

@@ -13,7 +13,7 @@ Put your exports in an empty folder. This example uses short filenames for a T6 
 | `arms.cast` | An S2 first-person idle with a similar grip | Target arm lengths, joint axes and finger pose |
 | `prop.glb` | The source first-person model held in the hands | Names of moving parts to carry over |
 
-For example, a Buried export pairs `viewmodel_paralyzer_pullout` with `viewmodel_paralyzer_idle` and `t6_wpn_zmb_slowgun_view_lod0.glb`. The two clips can keep their extensionless names.
+Use the first-person model that matches the two clips. Type 1 v19 clips can keep their extensionless names.
 
 For the S2 pose, choose an idle with bent elbows and both hands in view. With an S2 ZoneTool build that supports CAST dumps, run this in a fresh working directory from PowerShell. Set `$zt` to the path of your executable and `$zone` to the path of WWII's `common_zm_mp.ff`.
 
@@ -57,7 +57,7 @@ bee-assets inspect held_raise.cast
 
 The first command uses the idle twice. The first argument supplies the motion. The second copy after `--idle` establishes the neutral grip for the entire set.
 
-In `animations[0].tracks`, look for both wrists, `tag_weapon_left`, `tag_weapon_right` and a moving part shared by the clip and the model, such as `j_chain`. For the Buried raise, expect frame 65 as the last frame at 30 fps and a pullout cue on frame 21.
+In `animations[0].tracks`, look for both wrists, `tag_weapon_left`, `tag_weapon_right` and a moving part shared by the clip and the model. Compare the last frame and cue times with the source.
 
 Preview the CAST clips with the target arms and held model in your animation editor. Check the idle grip, the widest part of the raise and the return to idle. A track list can confirm that a joint was exported. Only playback shows whether the fingers stay in contact.
 
@@ -87,7 +87,7 @@ bee-assets inspect out/zonetool/mod/xanim/held_raise.cast
 
 In the S2 definition's `szXAnims` table, set `IDLE` to `held_idle` and `RAISE` to `held_raise`. This example builds only the clips. See [Projects](projects.md) for including the model and definition.
 
-For a non-looping v19 or CAST clip, divide the last frame by the desired duration in seconds to set `fps`. A raise ending at frame 65 needs 43.3333 fps to finish in 1.5 seconds. The cue on frame 21 then plays about 0.485 seconds into the raise. See [Connect an exported sound to a clip](sounds.md#connect-an-exported-sound-to-a-clip) to map that cue.
+For a non-looping v19 or CAST clip, divide the last frame by the desired duration in seconds to set `fps`. A 30-frame interval takes one second at 30 fps. A cue at frame 15 plays halfway through. See [Connect an exported sound to a clip](sounds.md#connect-an-exported-sound-to-a-clip) to map a cue.
 
 ## Diagnose a bad fit
 
