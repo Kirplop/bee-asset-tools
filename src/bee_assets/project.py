@@ -77,7 +77,7 @@ def _stage_weapons(base, cfg, zone, meta):
     return profiles
 
 
-def _assemble(base, cfg, root, name, required_functions, runtime):
+def _stage(base, cfg, root, name, required_functions, runtime):
     zone = Zone(root, name)
     zone.references.update((kind, ref) for kind, names in cfg["references"].items() for ref in names)
     meta = definitions.stage_mod(base, root, cfg["mod"]) if "mod" in cfg else {}
@@ -107,6 +107,12 @@ def _assemble(base, cfg, root, name, required_functions, runtime):
     return report
 
 
+def _assemble(manifest, root, zone="mod", required_functions=(), runtime=None, *, inputs=None):
+    context = inputs.capture() if inputs is not None else nullcontext(load_manifest(manifest))
+    with context as cfg:
+        return _stage(manifest.parent, cfg, root, zone, required_functions, runtime)
+
+
 def output_tree(output, writer):
     """Build in a temporary directory before moving the results into place."""
     if output is None:
@@ -134,8 +140,7 @@ def output_tree(output, writer):
 def sources(manifest: Path, output: Path | None = None, *, local=()) -> dict:
     """Trace a check build and optionally copy its editable inputs."""
     inputs = portable.Inputs(Path(manifest), local=local)
-    with inputs.capture() as cfg:
-        report = output_tree(None, lambda root: _assemble(inputs.manifest.parent, cfg, root, "mod", (), None))
+    report = output_tree(None, lambda root: _assemble(inputs.manifest, root, inputs=inputs))
     lock = inputs.describe(report)
     if output is not None:
         output_tree(output, lambda root: inputs.write(root, lock))
@@ -151,12 +156,8 @@ def build(manifest: Path, output: Path | None = None, zone="mod", *, zonetool=No
     manifest = Path(manifest)
 
     def assemble(root):
-        if locked:
-            context = portable.Inputs(manifest, locked=True).capture()
-        else:
-            context = nullcontext(load_manifest(manifest))
-        with context as cfg:
-            report = _assemble(manifest.parent, cfg, root, zone, required_functions, runtime)
+        inputs = portable.Inputs(manifest, locked=True) if locked else None
+        report = _assemble(manifest, root, zone, required_functions, runtime, inputs=inputs)
         report.update(toolkit=__version__, verified=False, zonetool=None)
         if zonetool is not None and report["assets"]:
             from .compiler import compile_zone

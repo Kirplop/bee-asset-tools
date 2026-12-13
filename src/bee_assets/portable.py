@@ -65,25 +65,31 @@ class Inputs:
     def __init__(self, manifest: Path, *, local=(), locked=False):
         self.root = paths.project_root(manifest.parent)
         self.manifest = Path(os.path.abspath(manifest))
+        self.manifest_name = self.manifest.relative_to(self.root).as_posix()
         self.local = set(local)
         self.files = {}
         self.spelling = {}
-        self.expected = None
+        files = self._read_lock(locked)
+        self.expected = files if locked else None
+        if self.manifest_name in self.local:
+            raise ValueError("The project manifest must be included")
+
+    def _read_lock(self, required):
         lock = self.manifest.with_name(_LOCK)
-        if locked or lock.exists() or lock.is_symlink():
-            data = paths.mapping(paths.input_file(self.manifest.parent, _LOCK))
-            files = data.get("files")
-            if data.get("format") != 1 or not isinstance(files, dict):
-                raise ValueError(f"Invalid {_LOCK}")
-            if data.get("manifest") != self.manifest.relative_to(self.root).as_posix():
-                raise ValueError(f"Use the manifest and --input-root layout recorded in {_LOCK}")
-            for name, record in files.items():
-                if not isinstance(record, dict) or type(record.get("local", False)) is not bool:
-                    raise ValueError(f"Invalid source record in {_LOCK}")
-                if record.get("local"):
-                    self.local.add(name)
-            if locked:
-                self.expected = files
+        if not required and not lock.exists() and not lock.is_symlink():
+            return {}
+        data = paths.mapping(paths.input_file(self.manifest.parent, _LOCK))
+        files = data.get("files")
+        if data.get("format") != 1 or not isinstance(files, dict):
+            raise ValueError(f"Invalid {_LOCK}")
+        if data.get("manifest") != self.manifest_name:
+            raise ValueError(f"Use the manifest and --input-root layout recorded in {_LOCK}")
+        for name, record in files.items():
+            if not isinstance(record, dict) or type(record.get("local", False)) is not bool:
+                raise ValueError(f"Invalid source record in {_LOCK}")
+            if record.get("local"):
+                self.local.add(name)
+        return files
 
     def _record(self, base, raw, source):
         name = _relative(Path(os.path.abspath(base)).relative_to(self.root), raw)
@@ -120,10 +126,7 @@ class Inputs:
             raise ValueError(f"Unknown local input {min(unused)!r}. Choose a path from the source list.")
 
     def describe(self, report):
-        name = self.manifest.relative_to(self.root).as_posix()
-        if name in self.local:
-            raise ValueError("The project manifest must be included")
-        return {"format": 1, "manifest": name, "tools": _tools(),
+        return {"format": 1, "manifest": self.manifest_name, "tools": _tools(),
                 "files": dict(sorted(self.files.items())), "external": report["external"],
                 "required_functions": report["functions"]["required"]}
 

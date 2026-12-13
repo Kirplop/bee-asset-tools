@@ -72,6 +72,14 @@ class PortableTests(unittest.TestCase):
             self.invoke("sources", self.manifest, self.output, "--local", name, status=1)
             self.assertFalse(self.output.exists())
 
+    def test_lock_cannot_exclude_manifest(self):
+        lock = self.invoke("sources", self.manifest, self.output)
+        lock["files"]["project.json"]["local"] = True
+        (self.output / "project.lock.json").write_text(json.dumps(lock))
+        manifest = self.output / "project.json"
+        for args in (("sources", manifest), ("build", manifest, "--locked", "--check")):
+            self.assertIn("manifest must be included", self.invoke(*args, status=1))
+
     def test_scripts_only(self):
         (self.source / "scripts").mkdir()
         (self.source / "scripts/demo.gsc").write_text("main() {}")
