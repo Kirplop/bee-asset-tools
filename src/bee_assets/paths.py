@@ -11,6 +11,26 @@ _root = ContextVar("input_root", default=None)
 _DEVICE = re.compile(r"con|prn|aux|nul|(?:com|lpt)[0-9¹²³]", re.I)
 
 
+def identify(path: Path) -> str:
+    if not path.is_file():
+        raise ValueError(f"Expected a regular file: {path}")
+    with path.open("rb") as stream:
+        magic = stream.read(4)
+    if magic == b"glTF":
+        return "glb"
+    if magic == b"cast":
+        return "CAST"
+    if magic == b"RIFF":
+        return "wav"
+    if magic[:2] == b"\x13\0":
+        return "v19"
+    if magic == b"\x08\x01\x01\x00":
+        return "fx"
+    if path.suffix.lower() == ".json":
+        return "json"
+    raise ValueError(f"Unknown format in {path}. Expected GLB, CAST, WAV, S2 FX, weapon JSON or v19 animation")
+
+
 def _check_file(path, limit):
     info = path.stat()
     if not stat.S_ISREG(info.st_mode):

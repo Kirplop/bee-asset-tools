@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 from scipy.io import wavfile
 
-from bee_assets import sound
+from bee_assets import project, sound
 
 
 class SoundTest(unittest.TestCase):
@@ -61,6 +61,17 @@ class SoundTest(unittest.TestCase):
         self.assertEqual(row["secondaryAliasName"], "bass")
         self.assertEqual(row["soundFile"]["loadedSound"], "chime")
         self.assertIsNone(json.loads((self.out / "sounds/bass.json").read_text())["aliases"][0]["secondaryAliasName"])
+
+    def test_project_matches_sound_fragment(self):
+        self.build()
+        manifest = self.base / "project.json"
+        manifest.write_text(json.dumps({"sounds": "manifest.json"}))
+        dest = self.base / "project"
+        report = project.build(manifest, dest)
+        self.assertEqual(report["external"], [["sndcurve", "$default"]])
+        self.assertEqual((dest / "zone_source/mod.csv").read_bytes(), (self.out / "zone.csv").read_bytes())
+        for name in ("sounds/tone.json", "loaded_sound/chime.wav"):
+            self.assertEqual((dest / "zonetool/mod" / name).read_bytes(), (self.out / name).read_bytes())
 
     def test_resample_only(self):
         wavfile.write(self.base / "sine.wav", 44100, np.sin(np.arange(4410) * 0.1).astype("float32"))

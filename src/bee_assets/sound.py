@@ -1,6 +1,5 @@
 """Prepare loaded sounds and alias lists for S2 ZoneTool."""
 
-import csv
 import json
 import math
 import re
@@ -15,6 +14,7 @@ from scipy.io import wavfile
 from scipy.signal import resample_poly
 
 from .paths import check_keys, device_name, input_file, mapping, reference_name
+from .zone import write_csv
 
 _RATE = 48000
 _MAX_SECONDS = 120
@@ -284,7 +284,7 @@ def _alias(name, spec, base, lengths, refs, limits):
         raise ValueError(f"Invalid parameter modifiers for {name}")
     for modifier in modifiers:
         if modifier:
-            refs.add(("aliasparametermodifier", "", reference_name(modifier)))
+            refs.add(("aliasparametermodifier", reference_name(modifier)))
     rows = []
     contexts = {}
     for index, item in enumerate(items):
@@ -311,7 +311,7 @@ def _alias(name, spec, base, lengths, refs, limits):
         for prop, kind in _REFERENCES.items():
             value = row.get(prop)
             if value:
-                refs.add((kind, "", reference_name(value)))
+                refs.add((kind, reference_name(value)))
         rows.append(row)
     groups = list(contexts.values()) if len(contexts) > 1 else None
     return {"name": name, "aliases": rows, "contextList": groups}
@@ -341,10 +341,8 @@ def _order(aliases):
         raise ValueError(f"Circular secondary alias dependency: {exc.args[1]}") from exc
 
 
-def build(manifest: Path, output: Path) -> dict:
-    """Prepare WAVs, alias lists and a zone fragment in an empty directory."""
-    if not output.is_dir() or output.is_symlink() or any(output.iterdir()):
-        raise ValueError("Sound output must be an empty directory")
+def stage(manifest: Path, root: Path):
+    """Write audio assets and return typed zone entries and external references."""
     config = mapping(manifest)
     check_keys(config, {"samples", "aliases"}, "manifest")
     samples = config.get("samples")
@@ -355,26 +353,33 @@ def build(manifest: Path, output: Path) -> dict:
         raise ValueError("Expected at least one sample")
     order = _order(aliases)
     limits = _Limits()
+    sounds, wavs = root / "sounds", root / "loaded_sound"
+    wavs.mkdir(parents=True)
+    lengths = {}
+    for name, spec in samples.items():
+        lengths[name] = _write_sample(manifest.parent, spec, wavs / f"{name}.wav", limits)
+    refs = set()
+    if aliases:
+        sounds.mkdir()
+    for name in order:
+        data = _alias(name, aliases[name], manifest.parent, lengths, refs, limits)
+        (sounds / f"{name}.json").write_text(
+            json.dumps(data, allow_nan=False) + "\n", encoding="utf-8"
+        )
+    entries = [("loaded_sound", name) for name in samples]
+    entries.extend(("sound", name) for name in order)
+    return entries, refs
+
+
+def build(manifest: Path, output: Path) -> dict:
+    """Prepare WAVs, alias lists and a zone fragment in an empty directory."""
+    if not output.is_dir() or output.is_symlink() or any(output.iterdir()):
+        raise ValueError("Sound output must be an empty directory")
     with TemporaryDirectory(dir=output) as tmp:
         root = Path(tmp)
-        sounds, wavs = root / "sounds", root / "loaded_sound"
-        wavs.mkdir()
-        lengths = {}
-        for name, spec in samples.items():
-            lengths[name] = _write_sample(manifest.parent, spec, wavs / f"{name}.wav", limits)
-        refs = set()
-        if aliases:
-            sounds.mkdir()
-        for name in order:
-            data = _alias(name, aliases[name], manifest.parent, lengths, refs, limits)
-            (sounds / f"{name}.json").write_text(
-                json.dumps(data, allow_nan=False) + "\n", encoding="utf-8"
-            )
-        with (root / "zone.csv").open("w", newline="", encoding="utf-8") as stream:
-            writer = csv.writer(stream, lineterminator="\n")
-            writer.writerows(sorted(refs))
-            writer.writerows(("loaded_sound", name) for name in samples)
-            writer.writerows(("sound", name) for name in order)
+        entries, refs = stage(manifest, root)
+        write_csv(root / "zone.csv", entries, sorted(refs))
         for path in list(root.iterdir()):
             path.rename(output / path.name)
-    return {"samples": len(samples), "aliases": len(aliases), "zone": "zone.csv"}
+    samples = sum(kind == "loaded_sound" for kind, _ in entries)
+    return {"samples": samples, "aliases": len(entries) - samples, "zone": "zone.csv"}

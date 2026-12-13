@@ -10,7 +10,7 @@ from scipy.spatial.transform import Rotation, Slerp
 
 from . import cast
 from .cast import HEADER, CastNode, field, indices
-from .paths import read_bytes, reference_name
+from .paths import identify, read_bytes, reference_name
 
 
 def _continuous(q):
@@ -118,26 +118,25 @@ def cast_tracks(node, *, reference=False):
 class Clip:
     def __init__(self, path: Path, *, sample_fps=None):
         path = Path(path)
-        if not path.is_file():
-            raise ValueError(f"Expected a regular file: {path}")
-        with path.open("rb") as stream:
-            magic = stream.read(4)
-        if magic == b"glTF":
+        self.format = identify(path)
+        if self.format == "glb":
             from .glb_motion import read
 
-            self.format = "glb"
             self.fps = 30 if sample_fps is None else sample_fps
             self.last, self.tracks = read(path, self.fps)
             self.loop, self.notes = False, []
             return
-        if magic == b"cast":
-            self.format = "CAST"
+        if self.format == "CAST":
             try:
                 self._cast(cast.load(path))
             except KeyError as exc:
                 raise ValueError(f"Missing CAST animation property {exc}") from exc
             return
-        self.format = "v19"
+        if self.format != "v19":
+            raise ValueError("Expected a v19 type 1, CAST or skinned GLB animation")
+        self._v19(path)
+
+    def _v19(self, path):
         reader = _Reader(read_bytes(path, 32 << 20))
         version, count, bones, flags, kind, self.fps = reader.read("3H2BH")
         if version != 19 or flags not in (0, 1) or kind != 1:

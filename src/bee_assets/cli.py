@@ -6,18 +6,21 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from . import __version__, cast, compatibility, compiler, demo, effects, model, motion, paths, project, sound, tracks
+from . import __version__, compatibility, compiler, paths, sources
+from .sources import inspect
 
 
 def _parser():
-    parser = argparse.ArgumentParser(prog="bee-assets", description="Bee’s Asset Tools prepares assets for S2 ZoneTool.")
+    parser = argparse.ArgumentParser(prog="bee-assets", description="Convert assets and build WWII mods.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND", required=True)
 
-    probe = commands.add_parser("probe", help="Check a trusted S2 ZoneTool executable")
-    probe.add_argument("--zonetool", type=Path, required=True, metavar="EXE")
+    sample = commands.add_parser("demo", help="Generate a self-contained sample project")
+    sample.add_argument("output", type=Path)
+    sample.add_argument("--tracks", action="store_true", help="Generate a dial and rotor allocation example")
     inspect = commands.add_parser("inspect", help="Show asset metadata or available S2 weapon animation slots")
     inspect.add_argument("source", type=Path)
+
     for command, description in (("model", "Convert GLB to CAST"),
                                  ("anim", "Convert or retarget a v19, CAST or GLB animation to CAST")):
         p = commands.add_parser(command, help=description)
@@ -40,10 +43,8 @@ def _parser():
     sounds = commands.add_parser("sounds", help="Prepare WAVs and optional sound aliases")
     sounds.add_argument("manifest", type=Path)
     sounds.add_argument("output", type=Path)
-    sample = commands.add_parser("demo", help="Generate a self-contained sample project")
-    sample.add_argument("output", type=Path)
-    sample.add_argument("--tracks", action="store_true", help="Generate a dial and rotor allocation example")
-    build = commands.add_parser("build", help="Prepare or validate a ZoneTool input tree")
+
+    build = commands.add_parser("build", help="Check or build a mod project")
     build.add_argument("manifest", type=Path)
     build.add_argument("output", type=Path, nargs="?")
     build.add_argument("--zone", default="mod", help="Zone name (default: mod)")
@@ -60,42 +61,27 @@ def _parser():
                        help="Fail before writing output if dependencies are missing or unchecked")
     for p in (sounds, build):
         p.add_argument("--input-root", type=Path, help="Allow inputs under this local directory")
+
+    probe = commands.add_parser("probe", help="Check a trusted S2 ZoneTool executable")
+    probe.add_argument("--zonetool", type=Path, required=True, metavar="EXE")
     return parser
 
 
-def inspect(path):
-    if not path.is_file():
-        raise ValueError(f"Expected a regular file: {path}")
-    if path.suffix.lower() == ".json":
-        return tracks.inspect(paths.mapping(path))
-    with path.open("rb") as stream:
-        magic = stream.read(4)
-    if magic == b"glTF":
-        return model.inspect(path)
-    if magic == b"cast":
-        return cast.describe(cast.load(path))
-    if magic == b"RIFF":
-        return sound.inspect(path)
-    if magic[:2] == b"\x13\0":
-        return motion.Clip(path).describe()
-    if magic == b"\x08\x01\x01\x00":
-        return effects.inspect(path)
-    raise ValueError(f"Unknown format in {path}. Expected GLB, CAST, WAV, S2 FX, weapon JSON or v19 animation")
-
-
 def _convert(args):
+    from . import cast
+
     path = args.output
     if path.suffix.lower() != ".cast":
         raise ValueError("Use a .cast output file")
     name = args.name or path.stem
     if args.command == "model":
-        materials = paths.mapping(args.materials) if args.materials else None
-        data = model.convert(args.source, name=name, materials=materials,
-                             hide=args.hide, scale=args.scale)
+        settings = {"hide": args.hide, "scale": args.scale}
+        if args.materials is not None:
+            settings["materials"] = args.materials
+        data = sources.model_asset(None, name, args.source, settings)
     else:
-        keys = ("idle", "reference", "skeleton", "rig", "fps", "cues", "loop")
-        settings = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
-        data = project.animation(None, name, args.source, settings)
+        settings = {key: getattr(args, key) for key in sources.ANIMATION_KEYS if getattr(args, key) is not None}
+        data = sources.animation(None, name, args.source, settings)
     cast.loads(data)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("xb") as stream:
@@ -109,12 +95,18 @@ def run(args):
     if args.command == "inspect":
         return inspect(args.source)
     if args.command == "demo":
+        from . import demo, project
+
         return project.output_tree(args.output, demo.create_tracks if args.tracks else demo.create)
     if args.command == "sounds":
+        from . import project, sound
+
         return project.output_tree(args.output, lambda folder: sound.build(args.manifest, folder))
     if args.command == "build":
         if args.check != (args.output is None):
             raise ValueError("Choose either an output directory or --check")
+        from . import project
+
         result = project.build(args.manifest, args.output, args.zone,
                                zonetool=args.zonetool, direct=args.direct, runtime=args.runtime,
                                required_functions=args.require_function, inventories=args.inventory,
