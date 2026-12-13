@@ -2,6 +2,12 @@
 
 Bee’s Asset Tools (BAT) converts exported assets for Call of Duty: WWII, prepares an S2 ZoneTool project and checks its dependencies. You can do this without installing S2x. Compiling and verifying a fastfile requires S2 ZoneTool.
 
+## User manual
+
+[Read the manual (PDF)](docs/BAT-Manual.pdf) · [Download the companion files (ZIP)](docs/BAT-Manual.zip?raw=true)
+
+The ZIP includes the manual, its LaTeX source and nine exercises. Extract it, open `BAT-Manual/Quickstart.txt` and set `$repo` to the BAT folder containing `pyproject.toml`. Only the final exercise requires S2 ZoneTool.
+
 ## Install
 
 Use Python 3.10 or newer. From the repository root, run these commands in PowerShell.
