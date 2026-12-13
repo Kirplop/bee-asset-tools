@@ -212,11 +212,16 @@ def _assemble(manifest, root, zone, required_functions, runtime):
     if profiles:
         if not meta:
             raise ValueError("Include a mod section to stage animationTracks")
+        if any(mode.strip(" ").lower() not in {"mp", "zm"} for mode in meta["mode"].split(",")):
+            raise ValueError("animationTracks require mod mode mp, zm or mp,zm")
         if len({clip.casefold() for clip in clips}) != len(clips):
             raise ValueError("Case-insensitive name collision in animation references")
         meta["viewmodelAnimations"] = profiles
     if meta:
-        (root / "meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        path = root / "meta.json"
+        path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        if path.stat().st_size > 1 << 20:
+            raise ValueError("Generated meta.json exceeds 1 MiB")
     if not entries:
         raise ValueError("Project contains no assets")
     defined = {(kind, name.casefold()): name for kind, name in entries}

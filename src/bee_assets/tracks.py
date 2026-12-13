@@ -98,6 +98,16 @@ def _conflicts(data, bindings):
     return blocked
 
 
+def inspect(data):
+    """Show slot availability before project overrides and mod settings."""
+    if not isinstance(data.get("szInternalName"), str):
+        raise ValueError("Expected an S2 weapon definition with szInternalName")
+    blocked = _conflicts(data, _bindings(data))
+    return {"weapon": data["szInternalName"],
+            "available": [slot for slot in _CANDIDATES if slot not in blocked],
+            "blocked": {slot: blocked[slot] for slot in _CANDIDATES if slot in blocked}}
+
+
 def allocate(template, data, spec, clips, aimed_release):
     tracks = spec.get("animationTracks")
     if not isinstance(tracks, dict) or not 1 <= len(tracks) <= len(_CANDIDATES):
@@ -148,7 +158,8 @@ def allocate(template, data, spec, clips, aimed_release):
 
     available = [s for s in _CANDIDATES if s not in assigned and s not in blocked]
     if len(automatic) > len(available):
-        raise ValueError(f"Need {len(automatic)} free slots, found {len(available)}")
+        reasons = ", ".join(sorted({blocked[s] for s in _CANDIDATES if s in blocked}))
+        raise ValueError(f"Need {len(automatic)} free slots, found {len(available)}. Blocked by {reasons}")
     assigned.update(zip(available, automatic))
     data["szXAnims"].update(assigned)
     profile["reservations"] = assigned

@@ -24,9 +24,10 @@ def _functions(names):
         raise ValueError("Expected an array of at most 16384 script function names")
     result = set()
     for name in names:
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,127}", name):
+        if (not isinstance(name, str) or len(name) > 128
+                or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*", name)):
             raise ValueError(f"Invalid script function name {name!r}")
-        result.add(name.lower())
+        result.add(name if "." in name else name.lower())
     return result
 
 
@@ -47,7 +48,10 @@ def functions(project, extra, runtime):
         profile = mapping(_local(runtime))
         check_keys(profile, {"functions"}, "runtime")
         missing = required - _functions(profile.get("functions"))
-    if not required and "required_functions" not in project and project.get("mod", {}).get("scripts"):
+    mod = project.get("mod", {})
+    tracks = any(isinstance(item, dict) and "animationTracks" in item
+                 for item in project.get("weapons", {}).values())
+    if not required and "required_functions" not in project and (mod.get("scripts") or mod.get("ui_scripts") or tracks):
         return {"required": None, "status": "unchecked", "missing": None}
     return {"required": sorted(required), **_check(required, missing)}
 

@@ -34,6 +34,35 @@ class ProjectTests(unittest.TestCase):
         self.assertNotIn("Traceback", err.getvalue())
         return err.getvalue()
 
+    def test_track_demo(self):
+        sample = self.root / "tracks"
+        self.invoke("demo", sample, "--tracks")
+        slots = self.invoke("inspect", sample / "base.json")
+        self.assertEqual(slots["blocked"], {"RECHAMBER_ALT": "boltAction", "ADS_RECHAMBER": "boltAction"})
+        self.assertEqual(len(slots["available"]), 17)
+        manifest = sample / "project.json"
+        report = self.invoke("build", manifest, "--check")
+        self.assertEqual(report["functions"]["status"], "unchecked")
+        self.assertEqual(report["viewmodelAnimations"]["demo_zm"]["reservations"],
+                         {"RELOAD_START_ALT": "demo_dial", "HYBRID_SIGHT_ON": "demo_rotor"})
+        runtime = self.root / "runtime.json"
+        names = report["functions"]["required"]
+        runtime.write_text(json.dumps({"functions": [name.upper() for name in names]}))
+        self.invoke("build", manifest, self.output, "--strict", "--runtime", runtime, success=False)
+        self.assertFalse(self.output.exists())
+        runtime.write_text(json.dumps({"functions": names}))
+        result = self.invoke("build", manifest, self.output, "--strict", "--runtime", runtime)
+        self.assertEqual(result["functions"]["status"], "passed")
+        self.assertEqual(result["viewmodelAnimations"], report["viewmodelAnimations"])
+        script = Path("ui_scripts/mp/demo_tracks/__init__.lua")
+        self.assertEqual((sample / script).read_bytes(), (self.output / script).read_bytes())
+        for name in ("dial", "rotor"):
+            path = self.output / "zonetool/mod/xanim" / f"demo_{name}.cast"
+            clip = self.invoke("inspect", path)["animations"][0]
+            self.assertEqual(clip["tracks"], ["j_" + name])
+            self.assertEqual(clip["loop"], name == "rotor")
+            self.assertEqual(clip["last_frame"], 30)
+
     def test_demo_end_to_end(self):
         self.invoke("demo", self.root / "new")
         result = self.invoke("build", self.manifest, "--check", "--zone", "trial")

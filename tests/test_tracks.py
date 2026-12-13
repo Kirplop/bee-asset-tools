@@ -163,6 +163,18 @@ class TrackTests(unittest.TestCase):
         self.spec["overrides"] = {"boltAction": False, "multipleReload": False}
         self.reject("found 0")
 
+    def test_track_modes(self):
+        for mode in ("sp", "mp,", "zm,mp,sp", "zombies"):
+            self.manifest["mod"]["mode"] = mode
+            self.reject("mod mode")
+        self.manifest["mod"]["mode"] = "MP, ZM"
+        self.build()
+
+    def test_oversized_metadata(self):
+        self.manifest["mod"]["sustainedFire"] = {
+            "aimedRelease": ["a" * 120 + str(i) + ":alt" for i in range(8192)]}
+        self.reject("meta.json exceeds")
+
     def test_mod_settings(self):
         for settings in ({"aimedRelease": "sample"}, {"emptyReload": ["sample:bad"]},
                          {"surfaceEffects": {"test": {"wall": 1}}}):

@@ -97,7 +97,7 @@ def _sustained_fire(settings):
 
 
 def stage_mod(base, root, spec):
-    check_keys(spec, {"name", "mode", "version", "scripts", "sustainedFire"}, "mod")
+    check_keys(spec, {"name", "mode", "version", "scripts", "ui_scripts", "sustainedFire"}, "mod")
     meta = {}
     for key in ("name", "mode", "version"):
         value = spec.get(key)
@@ -107,20 +107,27 @@ def stage_mod(base, root, spec):
     if "sustainedFire" in spec:
         meta["sustainedFire"] = _sustained_fire(spec["sustainedFire"])
     scripts = spec.get("scripts", [])
-    if not isinstance(scripts, list) or len(scripts) > 1024:
-        raise ValueError("Expected an array of at most 1024 scripts")
-    seen = set()
+    ui_scripts = spec.get("ui_scripts", [])
+    if not isinstance(scripts, list) or not isinstance(ui_scripts, list):
+        raise ValueError("Expected arrays for scripts and ui_scripts")
+    if len(scripts) + len(ui_scripts) > 1024:
+        raise ValueError("Expected at most 1024 scripts in total")
     budget = 32 << 20
-    for name in scripts:
-        asset_name(name, nested=True)
-        if not name.endswith(".gsc") or name.casefold() in seen:
-            raise ValueError(f"Invalid or duplicate GSC script {name!r}")
-        seen.add(name.casefold())
-        data = read_bytes(input_file(base, "scripts/" + name), 1 << 20)
-        budget -= len(data)
-        if budget < 0 or b"\0" in data or not data.decode("utf-8-sig").strip():
-            raise ValueError(f"Invalid or oversized script collection at {name!r}")
-        target = root / "scripts" / name
-        target.parent.mkdir(exist_ok=True, parents=True)
-        target.write_bytes(data)
+    for folder, suffix, names in (("scripts", ".gsc", scripts), ("ui_scripts", ".lua", ui_scripts)):
+        seen = set()
+        for name in names:
+            asset_name(name, nested=True)
+            if not name.endswith(suffix) or name.casefold() in seen:
+                raise ValueError(f"Invalid or duplicate {suffix[1:].upper()} script {name!r}")
+            seen.add(name.casefold())
+            path = f"{folder}/{name}"
+            if folder == "ui_scripts" and len(path) > 180:
+                raise ValueError(f"UI script path exceeds 180 bytes: {path!r}")
+            data = read_bytes(input_file(base, path), 1 << 20)
+            budget -= len(data)
+            if budget < 0 or b"\0" in data or not data.decode("utf-8-sig").strip():
+                raise ValueError(f"Invalid or oversized script collection at {name!r}")
+            target = root / path
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_bytes(data)
     return meta

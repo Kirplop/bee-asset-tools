@@ -39,6 +39,11 @@ class CompilerTests(unittest.TestCase):
         elif args[-2] == "listzone":
             (cwd / "asset_listing/s2").mkdir(parents=True)
             (cwd / "asset_listing/s2/mod.zone").write_text(self.listing)
+        elif args[5] == "dumpasset":
+            self.assertEqual(args[6:], ["weapon", "sample", "mod"])
+            folder = cwd / "dump/assets/weapons"
+            folder.mkdir(parents=True)
+            (folder / "sample.json").write_text(json.dumps(self.packed))
         else:
             self.assertEqual(args[5:], ["verifyzone", "mod"])
             return subprocess.CompletedProcess(args, 0, 'zone "mod" passed\n')
@@ -91,6 +96,25 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual(report["external"], [["image", "b"], ["material", "wood"]])
         self.assertNotIn("local path", json.dumps(report))
         self.assertEqual((self.root / "zone/mod.ff").read_bytes(), b"zone")
+
+    def test_packed_reservations(self):
+        template = {"szInternalName": "sample", "szXAnims": {"RECHAMBER_ALT": "dial"}}
+        folder = self.root / "zonetool/mod/weapons"
+        folder.mkdir(parents=True)
+        (folder / "sample.json").write_text(json.dumps(template))
+        (self.root / "zone_source").mkdir()
+        self.listing = "weapon,sample\n"
+        (self.root / "zone_source/mod.csv").write_text(self.listing)
+        profiles = {"sample": {}, "sample:alt": {}}
+        with patch.object(subprocess, "run", self.run_tool):
+            self.packed = template | {"szXAnims": {"RECHAMBER_ALT": ""}}
+            with self.assertRaisesRegex(ValueError, "differs in szXAnims"):
+                compiler.compile_zone(self.root, "mod", self.exe, profiles=profiles)
+            self.assertFalse((self.root / "zone").exists())
+            self.packed = template
+            self.commands.clear()
+            compiler.compile_zone(self.root, "mod", self.exe, profiles=profiles)
+            self.assertEqual(self.commands.count(["dumpasset", "weapon", "sample", "mod"]), 1)
 
     def test_compile_checks_packed_references(self):
         self.listing = "xanim,sample\n"

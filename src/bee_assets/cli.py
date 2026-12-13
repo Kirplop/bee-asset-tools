@@ -6,7 +6,7 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from . import __version__, cast, compatibility, compiler, demo, effects, model, motion, paths, project, sound
+from . import __version__, cast, compatibility, compiler, demo, effects, model, motion, paths, project, sound, tracks
 
 
 def _parser():
@@ -16,7 +16,7 @@ def _parser():
 
     probe = commands.add_parser("probe", help="Check a trusted S2 ZoneTool executable")
     probe.add_argument("--zonetool", type=Path, required=True, metavar="EXE")
-    inspect = commands.add_parser("inspect", help="Print GLB, v19, WAV, CAST or S2 FX metadata as JSON")
+    inspect = commands.add_parser("inspect", help="Show asset metadata or available S2 weapon animation slots")
     inspect.add_argument("source", type=Path)
     for command, description in (("model", "Convert GLB to CAST"),
                                  ("anim", "Convert or retarget a v19, CAST or GLB animation to CAST")):
@@ -42,6 +42,7 @@ def _parser():
     sounds.add_argument("output", type=Path)
     sample = commands.add_parser("demo", help="Generate a self-contained sample project")
     sample.add_argument("output", type=Path)
+    sample.add_argument("--tracks", action="store_true", help="Generate a dial and rotor allocation example")
     build = commands.add_parser("build", help="Prepare or validate a ZoneTool input tree")
     build.add_argument("manifest", type=Path)
     build.add_argument("output", type=Path, nargs="?")
@@ -50,7 +51,7 @@ def _parser():
     build.add_argument("--zonetool", type=Path, help="Also compile and verify with this executable")
     build.add_argument("--direct", action="store_true", help="Skip the S2 model compatibility pass")
     build.add_argument("--runtime", type=Path, metavar="JSON",
-                       help='Available script functions, e.g. {"functions": ["example"]}')
+                       help='Available script functions, e.g. {"functions": ["example", "mods.setviewmodeltime"]}')
     build.add_argument("--require-function", action="append", default=[], metavar="NAME",
                        help="Add to the project's required_functions list (repeatable)")
     build.add_argument("--inventory", type=Path, action="append", default=[], metavar="FILE",
@@ -65,6 +66,8 @@ def _parser():
 def inspect(path):
     if not path.is_file():
         raise ValueError(f"Expected a regular file: {path}")
+    if path.suffix.lower() == ".json":
+        return tracks.inspect(paths.mapping(path))
     with path.open("rb") as stream:
         magic = stream.read(4)
     if magic == b"glTF":
@@ -77,7 +80,7 @@ def inspect(path):
         return motion.Clip(path).describe()
     if magic == b"\x08\x01\x01\x00":
         return effects.inspect(path)
-    raise ValueError(f"Unknown format in {path}. Expected GLB, CAST, WAV, S2 FX or v19 animation")
+    raise ValueError(f"Unknown format in {path}. Expected GLB, CAST, WAV, S2 FX, weapon JSON or v19 animation")
 
 
 def _convert(args):
@@ -106,7 +109,7 @@ def run(args):
     if args.command == "inspect":
         return inspect(args.source)
     if args.command == "demo":
-        return project.output_tree(args.output, demo.create)
+        return project.output_tree(args.output, demo.create_tracks if args.tracks else demo.create)
     if args.command == "sounds":
         return project.output_tree(args.output, lambda folder: sound.build(args.manifest, folder))
     if args.command == "build":

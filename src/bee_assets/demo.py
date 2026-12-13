@@ -1,10 +1,16 @@
-"""Generate a triangle, a one-second animation and a test tone."""
+"""Generate sample projects from synthetic inputs."""
 
 import json
 import math
 import struct
 import wave
 from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from . import motion, tracks
 
 
 def _triangle():
@@ -51,3 +57,36 @@ def create(root: Path) -> dict:
     for filename, data in (("sounds.json", sounds), ("project.json", project)):
         (root / filename).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return {"project": "project.json"}
+
+
+def create_tracks(root: Path) -> dict:
+    template = {
+        "szInternalName": "sample",
+        "szXAnims": dict.fromkeys(tracks.SLOTS, ""),
+        "boltAction": True,
+        "rechamberWhileAds": False,
+        "segmentedReload": False,
+        "multipleReload": False,
+        "useFastReloadAnims": False,
+    }
+    controller = "mp/demo_tracks/__init__.lua"
+    project = {
+        "mod": {"name": "Dial and rotor", "version": "1", "mode": "zm", "ui_scripts": [controller]},
+        "animations": {"demo_dial": "dial.cast", "demo_rotor": "rotor.cast"},
+        "weapons": {"demo_zm": {
+            "template": "base.json",
+            "animationTracks": {"dial": "demo_dial", "rotor": "demo_rotor"},
+        }},
+        "required_functions": ["mods.setviewmodeltime", "mods.setviewmodelrate", "mods.clearviewmodelanim"],
+    }
+    for part, degrees in (("dial", 120), ("rotor", 360)):
+        clip = SimpleNamespace(last=30, fps=30, loop=part == "rotor", notes=[])
+        rotation = Rotation.from_euler("z", np.linspace(0, degrees, clip.last + 1), degrees=True)
+        poses = {"j_" + part: (np.zeros((1, 3)), rotation)}
+        (root / (part + ".cast")).write_bytes(motion.encode("demo_" + part, poses, clip))
+    script = root / "ui_scripts" / controller
+    script.parent.mkdir(parents=True)
+    script.write_bytes(Path(__file__).with_name("demo_tracks.lua").read_bytes())
+    for filename, data in (("base.json", template), ("project.json", project)):
+        (root / filename).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return {"project": "project.json", "template": "Sample slot table. Supply a full S2 dump before compiling."}

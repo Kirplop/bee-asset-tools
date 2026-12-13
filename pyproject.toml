@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bee-asset-tools"
-version = "0.3.0"
+version = "0.4.0.dev0"
 description = "Bee’s Asset Tools prepares assets for S2 ZoneTool."
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -17,3 +17,6 @@ bee-assets = "bee_assets.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["bee_assets*"]
+
+[tool.setuptools.package-data]
+bee_assets = ["demo_tracks.lua"]

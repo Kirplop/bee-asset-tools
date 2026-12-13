@@ -124,6 +124,18 @@ class CompatibilityTests(unittest.TestCase):
         self.configure(required_functions=[])
         self.assertEqual(project.build(self.manifest, strict=True)["functions"]["status"], "not_required")
 
+    def test_ui_requirements(self):
+        tracked = {"weapons": {"sample": {"animationTracks": {"rotor": "turn"}}}}
+        self.assertEqual(compatibility.functions(tracked, [], None)["status"], "unchecked")
+        self.assertEqual(compatibility.functions({"mod": {"ui_scripts": ["a.lua"]}}, [], None)["status"],
+                         "unchecked")
+        for name in (".foo", "foo.", "foo..bar", "a.*", "foo.1", "foo/bar", "a." + "b" * 127):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                compatibility.functions({}, [name], None)
+        self.runtime.write_text('{"functions":["Foo","mods.SetTime"]}')
+        result = compatibility.functions({}, ["foo", "mods.settime"], self.runtime)
+        self.assertEqual(result["missing"], ["mods.settime"])
+
     def test_no_requirements(self):
         self.manifest.write_text('{"sounds":"sounds.json"}')
         result = project.build(self.manifest, strict=True)
