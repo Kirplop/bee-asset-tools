@@ -1,12 +1,13 @@
-"""Assemble a WWII mod project, check its dependencies."""
+"""Assemble a WWII mod project and check its dependencies."""
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import __version__, compatibility, definitions, effects, materials
+from . import __version__, compatibility, definitions, effects, materials, portable
 from .manifest import load as load_manifest
 from .paths import asset_name, input_file, linked, reference_name
 from .sources import animation, model_asset
@@ -91,8 +92,9 @@ def _assemble(base, cfg, root, name, required_functions, runtime):
     _stage_cast(base, cfg, zone)
     _stage_effects(base, cfg, zone)
     profiles = _stage_weapons(base, cfg, zone, meta)
-    if not zone.entries:
-        raise ValueError("Project contains no assets")
+    mod = cfg.get("mod", {})
+    if not zone.entries and not (mod.get("scripts") or mod.get("ui_scripts")):
+        raise ValueError("Project contains no assets or scripts")
     if meta:
         path = root / "meta.json"
         path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
@@ -129,19 +131,34 @@ def output_tree(output, writer):
     return result
 
 
+def sources(manifest: Path, output: Path | None = None, *, local=()) -> dict:
+    """Trace a check build and optionally copy its editable inputs."""
+    inputs = portable.Inputs(Path(manifest), local=local)
+    with inputs.capture() as cfg:
+        report = output_tree(None, lambda root: _assemble(inputs.manifest.parent, cfg, root, "mod", (), None))
+    lock = inputs.describe(report)
+    if output is not None:
+        output_tree(output, lambda root: inputs.write(root, lock))
+    return lock
+
+
 def build(manifest: Path, output: Path | None = None, zone="mod", *, zonetool=None, direct=False,
-          runtime=None, required_functions=(), inventories=(), strict=False) -> dict:
+          runtime=None, required_functions=(), inventories=(), strict=False, locked=False) -> dict:
     """Pass no output directory for a validation build."""
     if direct and zonetool is None:
         raise ValueError("--direct requires --zonetool")
     asset_name(zone)
     manifest = Path(manifest)
-    cfg = load_manifest(manifest)
 
     def assemble(root):
-        report = _assemble(manifest.parent, cfg, root, zone, required_functions, runtime)
+        if locked:
+            context = portable.Inputs(manifest, locked=True).capture()
+        else:
+            context = nullcontext(load_manifest(manifest))
+        with context as cfg:
+            report = _assemble(manifest.parent, cfg, root, zone, required_functions, runtime)
         report.update(toolkit=__version__, verified=False, zonetool=None)
-        if zonetool is not None:
+        if zonetool is not None and report["assets"]:
             from .compiler import compile_zone
 
             tool = compile_zone(root, zone, zonetool, direct=direct,

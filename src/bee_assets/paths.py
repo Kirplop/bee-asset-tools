@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from pathlib import Path, PureWindowsPath
 
 _root = ContextVar("input_root", default=None)
+_observer = ContextVar("input_observer", default=None)
 _DEVICE = re.compile(r"con|prn|aux|nul|(?:com|lpt)[0-9¹²³]", re.I)
 
 
@@ -62,6 +63,19 @@ def input_root(directory):
         _root.reset(token)
 
 
+def project_root(base):
+    return _root.get() or base.resolve(strict=True)
+
+
+@contextmanager
+def observe_inputs(observer):
+    token = _observer.set(observer)
+    try:
+        yield
+    finally:
+        _observer.reset(token)
+
+
 def device_name(name):
     return _DEVICE.fullmatch(name.split(".")[0].rstrip())
 
@@ -80,19 +94,25 @@ def input_file(base: Path, name: str) -> Path:
     if (name.startswith(("//", "\\\\")) or win.drive.startswith("\\\\") or (win.drive and not win.root)
             or any(":" in part or device_name(part) for part in win.parts if part != win.anchor)):
         raise ValueError(f"Invalid local file path {name!r}")
-    root = _root.get() or base.resolve(strict=True)
+    root = project_root(base)
     if root.drive.startswith("\\\\"):
         raise ValueError("Choose a local project directory")
     target = Path(os.path.abspath(base / name))
     if not target.is_relative_to(root):
         raise ValueError(f"Input outside {root}: {name}")
     current = root
-    for part in target.relative_to(root).parts:
-        current /= part
-        if linked(current):
-            raise ValueError(f"Linked input path: {current}")
+    try:
+        for part in target.relative_to(root).parts:
+            current /= part
+            if linked(current):
+                raise ValueError(f"Linked input path: {current}")
+    except FileNotFoundError as exc:
+        raise ValueError(f"Missing input: {target.relative_to(root).as_posix()}") from exc
     if not target.is_file():
         raise ValueError(f"Expected a regular file: {target}")
+    observer = _observer.get()
+    if observer is not None:
+        observer(base, name, target)
     return target
 
 

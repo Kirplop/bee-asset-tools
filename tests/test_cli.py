@@ -30,7 +30,7 @@ class StartupTests(unittest.TestCase):
 
     def test_help_and_version_without_site_packages(self):
         help_text = self.invoke("--help").stdout
-        for command in ("demo", "inspect", "model", "anim", "sounds", "build", "probe"):
+        for command in ("demo", "inspect", "model", "anim", "sounds", "sources", "build", "probe"):
             self.assertIn(command, help_text)
         self.assertEqual(self.invoke("--version").stdout.strip(), f"bee-assets {bee_assets.__version__}")
 

@@ -44,11 +44,19 @@ def _parser():
     sounds.add_argument("manifest", type=Path)
     sounds.add_argument("output", type=Path)
 
+    source = commands.add_parser("sources", help="List project inputs or copy an editable project")
+    source.add_argument("manifest", type=Path)
+    source.add_argument("output", type=Path, nargs="?", help="New or empty folder. Omit to preview.")
+    source.add_argument("--local", action="append", default=[], metavar="PATH",
+                        help="Record an input without copying it. Use its path from the preview (repeatable).")
+
     build = commands.add_parser("build", help="Check or build a mod project")
     build.add_argument("manifest", type=Path)
     build.add_argument("output", type=Path, nargs="?")
     build.add_argument("--zone", default="mod", help="Zone name (default: mod)")
     build.add_argument("--check", action="store_true", help="Validate in a temporary directory")
+    build.add_argument("--locked", action="store_true",
+                       help="Check the inputs against project.lock.json before compiling")
     build.add_argument("--zonetool", type=Path, help="Also compile and verify with this executable")
     build.add_argument("--direct", action="store_true", help="Skip the S2 model compatibility pass")
     build.add_argument("--runtime", type=Path, metavar="JSON",
@@ -59,7 +67,7 @@ def _parser():
                        help="Check references against map and shared ZoneTool listings (repeatable)")
     build.add_argument("--strict", action="store_true",
                        help="Fail before writing output if dependencies are missing or unchecked")
-    for p in (sounds, build):
+    for p in (sounds, source, build):
         p.add_argument("--input-root", type=Path, help="Allow inputs under this local directory")
 
     probe = commands.add_parser("probe", help="Check a trusted S2 ZoneTool executable")
@@ -102,6 +110,10 @@ def run(args):
         from . import project, sound
 
         return project.output_tree(args.output, lambda folder: sound.build(args.manifest, folder))
+    if args.command == "sources":
+        from . import project
+
+        return project.sources(args.manifest, args.output, local=args.local)
     if args.command == "build":
         if args.check != (args.output is None):
             raise ValueError("Choose either an output directory or --check")
@@ -110,7 +122,7 @@ def run(args):
         result = project.build(args.manifest, args.output, args.zone,
                                zonetool=args.zonetool, direct=args.direct, runtime=args.runtime,
                                required_functions=args.require_function, inventories=args.inventory,
-                               strict=args.strict)
+                               strict=args.strict, locked=args.locked)
         result["output"] = str(args.output) if args.output else None
         return result
     return _convert(args)
