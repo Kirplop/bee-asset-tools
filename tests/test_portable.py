@@ -113,6 +113,17 @@ class PortableTests(unittest.TestCase):
         self.assertEqual(set(lock["files"]), expected)
         self.invoke("build", self.output / lock["manifest"], "--locked", "--check", "--input-root", self.output)
 
+    def test_nested_sound_reports_the_checkout_path(self):
+        audio = self.source / "audio"
+        audio.mkdir()
+        (self.source / "tone.wav").rename(audio / "tone.wav")
+        (self.source / "sounds.json").rename(audio / "sounds.json")
+        self.manifest.write_text('{"sounds":"audio/sounds.json"}')
+        name = "audio/tone.wav"
+        self.invoke("sources", self.manifest, self.output, "--local", name)
+        error = self.invoke("build", self.output / "project.json", "--locked", "--check", status=1)
+        self.assertIn(name, error)
+
     def test_local_file_protection_survives_root_change(self):
         self.invoke("sources", self.manifest, self.output, "--input-root", self.source.parent,
                     "--local", "sample/tone.wav")

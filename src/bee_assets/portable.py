@@ -106,7 +106,7 @@ class Inputs:
 
     @contextmanager
     def capture(self):
-        with paths.observe_inputs(self._record):
+        with paths.observe_inputs(self.root, self._record):
             paths.input_file(self.manifest.parent, self.manifest.name)
             cfg = load_manifest(self.manifest)
             for value in cfg.get("animation_defaults", {}).values():

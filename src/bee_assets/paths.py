@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from pathlib import Path, PureWindowsPath
 
 _root = ContextVar("input_root", default=None)
-_observer = ContextVar("input_observer", default=None)
+_observer = ContextVar("input_observer", default=(None, None))
 _DEVICE = re.compile(r"con|prn|aux|nul|(?:com|lpt)[0-9¹²³]", re.I)
 
 
@@ -68,8 +68,8 @@ def project_root(base):
 
 
 @contextmanager
-def observe_inputs(observer):
-    token = _observer.set(observer)
+def observe_inputs(root, observer):
+    token = _observer.set((root, observer))
     try:
         yield
     finally:
@@ -100,6 +100,7 @@ def input_file(base: Path, name: str) -> Path:
     target = Path(os.path.abspath(base / name))
     if not target.is_relative_to(root):
         raise ValueError(f"Input outside {root}: {name}")
+    source_root, observer = _observer.get()
     current = root
     try:
         for part in target.relative_to(root).parts:
@@ -107,10 +108,10 @@ def input_file(base: Path, name: str) -> Path:
             if linked(current):
                 raise ValueError(f"Linked input path: {current}")
     except FileNotFoundError as exc:
-        raise ValueError(f"Missing input: {target.relative_to(root).as_posix()}") from exc
+        relative = target.relative_to(source_root or root).as_posix()
+        raise ValueError(f"Missing input: {relative}") from exc
     if not target.is_file():
         raise ValueError(f"Expected a regular file: {target}")
-    observer = _observer.get()
     if observer is not None:
         observer(base, name, target)
     return target
