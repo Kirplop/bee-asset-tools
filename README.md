@@ -8,6 +8,8 @@ Bee’s Asset Tools (BAT) converts exported assets for Call of Duty: WWII, prepa
 
 The ZIP includes the manual, its LaTeX source and nine exercises. Extract it, open `BAT-Manual/Quickstart.txt` and set `$repo` to the BAT folder containing `pyproject.toml`. Only the final exercise requires S2 ZoneTool.
 
+The optional **Paralyzer** example starts with a viewmodel GLB and an idle clip. Open `BAT-Manual/Paralyzer/Start.txt` to try it. The ZIP includes manifests and input lists for the rig, audio, effects and weapon definition. The manual explains which scripts and client features the playable mod uses.
+
 ## Install
 
 Use Python 3.10 or newer. From the repository root, run these commands in PowerShell.
@@ -36,6 +38,18 @@ bee-assets inspect out/zonetool/mod/xanim/demo_bob.cast
 
 Look for `demo_peak` at frame 15. The build writes three assets to `out/zonetool/mod/`, lists them in `out/zone_source/mod.csv` and saves a report in `out/compatibility.json`. Use `--check` to print the report without keeping the build files.
 
+## Control a dial and rotor from Lua
+
+Run the [viewmodel animation example](docs/animation-tracks.md) to see how BAT finds free animation slots and connects two clips to a Lua controller.
+
+```sh
+bee-assets demo tracks-demo --tracks
+bee-assets inspect tracks-demo/base.json
+bee-assets build tracks-demo/project.json tracks-out
+```
+
+You can inspect the assignments in `tracks-out/meta.json` without game files. In-game playback requires a complete S2 weapon definition, a matching model and an S2x build that includes [#206](https://github.com/Brentdevent/S2x/pull/206).
+
 ## Use your own assets
 
 Start with [a project file](docs/projects.md) or convert files individually. Exports from other games work when their formats and rigs match the importers. Extract the files from game archives first.
@@ -46,7 +60,7 @@ Start with [a project file](docs/projects.md) or convert files individually. Exp
 | [Animation retargeting](docs/rigs.md) | Type 1 v19, CAST or skinned GLB clip and an optional target pose | CAST animation |
 | [Sounds](docs/sounds.md) | WAV files and an optional S2 alias template | 48 kHz PCM samples and aliases |
 | [Sprite settings](docs/effects.md) | Sprite definitions or supported S2 FX dumps | ZoneTool FX binary |
-| [Projects](docs/projects.md) | Asset mappings, DDS textures, S2 templates and optional GSC scripts | Zone source, asset files and optional mod metadata |
+| [Projects](docs/projects.md) | Asset mappings, DDS textures, S2 templates and optional GSC or Lua scripts | Zone source, asset files and optional mod metadata |
 
 Use assets you have permission to use. Keep local exports under `local/` or outside the repository. Choose new filenames and empty output directories.
 

@@ -86,7 +86,9 @@ Use the [sprite format](effects.md) for `effects.json`. Start each weapon defini
 
 List stock assets by type under `references`. The example expects the map to supply `demo_view`. To include a custom model, define it under `models`.
 
-Place scripts under `scripts/` in your project. The example copies `scripts/mp/zombies/demo.gsc` and writes `meta.json`. The game executes the scripts when you load the mod.
+List GSC files in `mod.scripts` relative to `scripts/` and UI Lua files in `mod.ui_scripts` relative to `ui_scripts/`. The example copies `scripts/mp/zombies/demo.gsc` and writes `meta.json`.
+
+For a Lua controller that positions a dial and spins a rotor, see [Viewmodel animation controls](animation-tracks.md).
 
 ## Compile and install
 
@@ -98,4 +100,4 @@ Only `--zonetool` selects an executable. Use a trusted local build and review th
 
 For models, the compiler checks the S2 model base layout and sets an empty table's default index to `0xff` before rebuilding. An unknown layout stops the build. Use `--direct` only if your ZoneTool already handles the empty table correctly.
 
-For a project with `mod` settings, copy `meta.json`, `zone/mod.ff` and any `scripts/` folder from the output into a fresh test mod on each peer. Keep `zonetool/` and `zone_source/` with your build files.
+For a project with `mod` settings, copy `meta.json` and `zone/mod.ff` into a fresh test mod on each peer. Include `scripts/` and `ui_scripts/` when present. Preserve the directory layout. Keep `zonetool/` and `zone_source/` with your build files.
